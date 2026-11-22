@@ -1283,8 +1283,10 @@ const handlePrint = async () => {
       JSON.stringify(receipt, null, 2)
     );
 
-    const outcome = await printReceipt(receipt);
-
+const outcome = await printReceipt({
+  ...receipt,
+  isReprint: true,
+});
     if (!outcome?.success) {
       console.error(
         "Print failed:",

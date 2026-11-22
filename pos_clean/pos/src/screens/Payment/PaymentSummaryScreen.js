@@ -199,56 +199,63 @@ const goToCheckout = () => {
     try {
       setSavingOrder(true);
 
+
+const isCalculatorSale =
+  (company?.pos_mode || "PRODUCT") === "CALCULATOR";
+
 const payload = {
   customer_id: customerId,
   source: "POS",
   sale_mode: company?.pos_mode || "PRODUCT",
-  invoice_date: saleDate || new Date().toLocaleDateString("en-CA"),
 
-invoice_date: saleDate || new Date().toISOString().slice(0, 10),
-
+  // Keep only ONE invoice_date
+  invoice_date: saleDate || new Date().toISOString().slice(0, 10),
 
   subtotal: Number(subtotal) || 0,
   discount_amount: discountValue,
   total_amount: discountedGrandTotal,
   transportation_details: transportationDetails,
 
-  // Keep your existing items mapping unchanged.
+  items: cartItems.map((item) => {
+    const qty = Number(item.qty) || 0;
 
-items: cartItems.map((item) => {
-  const qty = Number(item.qty) || 0;
-
-  const rate = Number(
-    item.price ??
-    item.salePrice ??
-    item.mrp ??
-    item.rate ??
-    0
-  );
-
-  if (!Number.isFinite(rate) || rate < 0) {
-    throw new Error(
-      `Invalid rate for product: ${item.product || item.name || "Unknown"}`
+    const rate = Number(
+      item.price ??
+      item.salePrice ??
+      item.mrp ??
+      item.rate ??
+      0
     );
-  }
 
-  return {
-    product_id: item._id || item.id || item.product_id,
-    product_name:
-      item.product || item.name || item.product_name || "",
-    description: item.description || "",
-    qty,
-    rate,
-    amount: qty * rate,
-    unit: item.unit || "PCS",
-    hsn: item.hsn || "",
-    gst_rate: 0,
-    bags: Number(item.bags) || 0,
-    units_per_bag: Number(item.units_per_bag) || 0,
-  };
-}),
+    if (!Number.isFinite(rate) || rate < 0) {
+      throw new Error(
+        `Invalid rate for product: ${item.product || item.name || "Unknown"}`
+      );
+    }
 
+    const saleItem = {
+      product_name:
+        item.product || item.name || item.product_name || "",
+      description: item.description || "",
+      qty,
+      rate,
+      amount: qty * rate,
+      unit: item.unit || "PCS",
+      hsn: isCalculatorSale ? "" : item.hsn || "",
+      gst_rate: 0,
+      bags: Number(item.bags) || 0,
+      units_per_bag: Number(item.units_per_bag) || 0,
+    };
+
+    // Product ID is included only for PRODUCT sales.
+    if (!isCalculatorSale) {
+      saleItem.product_id = item._id || item.product_id;
+    }
+
+    return saleItem;
+  }),
 };
+
 
     const response = isEditMode
   ? await updateSale(editInvoiceId, payload)

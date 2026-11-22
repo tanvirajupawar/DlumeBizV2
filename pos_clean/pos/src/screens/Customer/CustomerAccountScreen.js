@@ -1449,6 +1449,12 @@ console.log("📤 SHARE RESULT:", shareResult);
     const isPay = item.type === "payment";
 const isRefund = item.type === "refund";
     const details = !isPay && !opening ? itemsOf(item) : [];
+
+    const isCalculatorSale =
+  item.sale_mode === "CALCULATOR" ||
+  item.saleMode === "CALCULATOR";
+
+
     const expandable = details.length > 0;
     const expanded = expandedKey === item._key;
 
@@ -1559,30 +1565,58 @@ style={[
 
         {expanded && (
           <View style={styles.subTable}>
-            <View style={styles.subHead}>
-              <Text style={[styles.subHeadText, styles.sName]}>Item</Text>
-              <Text style={[styles.subHeadText, styles.sBag]}>Bags</Text>
-              <Text style={[styles.subHeadText, styles.sQty]}>Qty</Text>
-              <Text style={[styles.subHeadText, styles.sPrice]}>Price</Text>
-              <Text style={[styles.subHeadText, styles.sTotal]}>Amount</Text>
-            </View>
-            {details.map((d, i) => (
-              <View key={i} style={styles.subRow}>
-                <Text style={[styles.subText, styles.sName]} numberOfLines={2}>
-              {itemName(d)}
-                </Text>
-              <Text style={[styles.subMuted, styles.sBag]}>
-  {Number(d.bags) > 0 && Number(d.units_per_bag) > 0
-    ? `${d.bags} × ${d.units_per_bag}`
-    : "—"}
-</Text>
-                <Text style={[styles.subMuted, styles.sQty]}>{d.qty}</Text>
-                <Text style={[styles.subMuted, styles.sPrice]}>
-                  {money(d.rate ?? d.price)}
-                </Text>
-                <Text style={[styles.subText, styles.sTotal]}>{money(d.amount)}</Text>
-              </View>
-            ))}
+          <View style={styles.subHead}>
+  <Text style={[styles.subHeadText, styles.sName]}>Item</Text>
+
+  {isCalculatorSale ? (
+    <Text style={[styles.subHeadText, styles.sDesc]}>Description</Text>
+  ) : (
+    <Text style={[styles.subHeadText, styles.sBag]}>Bags</Text>
+  )}
+
+  <Text style={[styles.subHeadText, styles.sQty]}>Qty</Text>
+  <Text style={[styles.subHeadText, styles.sPrice]}>Price</Text>
+  <Text style={[styles.subHeadText, styles.sTotal]}>Amount</Text>
+</View>
+           {details.map((d, i) => (
+  <View key={i} style={styles.subRow}>
+    <Text
+      style={[styles.subText, styles.sName]}
+      numberOfLines={2}
+    >
+      {isCalculatorSale
+        ? `Item ${i + 1}`
+        : itemName(d)}
+    </Text>
+
+    {isCalculatorSale ? (
+      <Text
+        style={[styles.subMuted, styles.sDesc]}
+        numberOfLines={2}
+      >
+        {d.description || d.desc || "—"}
+      </Text>
+    ) : (
+      <Text style={[styles.subMuted, styles.sBag]}>
+        {Number(d.bags) > 0 && Number(d.units_per_bag) > 0
+          ? `${d.bags} × ${d.units_per_bag}`
+          : "—"}
+      </Text>
+    )}
+
+    <Text style={[styles.subMuted, styles.sQty]}>
+      {d.qty ?? d.quantity ?? 0}
+    </Text>
+
+    <Text style={[styles.subMuted, styles.sPrice]}>
+      {money(d.rate ?? d.price)}
+    </Text>
+
+    <Text style={[styles.subText, styles.sTotal]}>
+      {money(d.amount)}
+    </Text>
+  </View>
+))}
           </View>
         )}
       </View>
@@ -2261,11 +2295,12 @@ receivedAmount: {
   },
   subText: { fontSize: fs(14.5), fontWeight: "600", color: COLORS.textPrimary },
   subMuted: { fontSize: fs(14.5), color: COLORS.textSecondary },
-  sName: { flex: 3, paddingRight: 8 },
-  sBag: { flex: 1 },
-  sQty: { flex: 1 },
-  sPrice: { flex: 1.2, textAlign: "right" },
-  sTotal: { flex: 1.3, textAlign: "right" },
+sName: { flex: 2.5, paddingRight: 8 },
+sBag: { flex: 1 },
+sDesc: { flex: 1.5, paddingHorizontal: 6 },
+sQty: { flex: 1 },
+sPrice: { flex: 1.2, textAlign: "right" },
+sTotal: { flex: 1.3, textAlign: "right" },
 
   // ── Side panel ──
   panelBackdrop: {

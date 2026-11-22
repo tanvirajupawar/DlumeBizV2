@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -7,10 +7,13 @@ import {
   ScrollView,
   Modal,
   StyleSheet,
+  ActivityIndicator,
 } from "react-native";
 
 import { COLORS, SPACING } from "../../components/Colors";
-
+import {
+  fetchAllCustomerOutstanding,
+} from "../../api/customer";
 // ── Field helpers ──────────────────────────────────────────────
 
 const getName = (c) =>
@@ -70,10 +73,55 @@ export default function CustomerListScreen({
   onPrintSummary,
   searchValue = "",
   onOpenInactiveCustomers,
+  outstandingRefreshKey = 0,
 }) {
-  const search = searchValue;
-  const [summaryCustomer, setSummaryCustomer] = useState(null);
-  
+const search = searchValue;
+const [summaryCustomer, setSummaryCustomer] = useState(null);
+
+const [outstandingById, setOutstandingById] = useState({});
+
+
+// Fetch all customer outstanding balances in ONE API request
+useEffect(() => {
+  let active = true;
+
+  const loadCustomerOutstanding = async () => {
+    try {
+      const response = await fetchAllCustomerOutstanding();
+
+      const rows = response?.data || [];
+
+      if (!active) return;
+
+      const outstandingMap = {};
+
+      rows.forEach((item) => {
+        const customerId = String(
+          item.customer_id || item._id || item.id || ""
+        );
+
+        if (!customerId) return;
+
+        outstandingMap[customerId] = Number(
+          item.outstanding || 0
+        );
+      });
+
+      setOutstandingById(outstandingMap);
+    } catch (error) {
+      console.log(
+        "CUSTOMER OUTSTANDING FETCH ERROR:",
+        error?.response?.data || error?.message
+      );
+    }
+  };
+
+  loadCustomerOutstanding();
+
+  return () => {
+    active = false;
+  };
+}, [outstandingRefreshKey]);
 
   const handleSelectRange = (range) => {
     const customer = summaryCustomer;
@@ -138,9 +186,22 @@ if (entry.type === "divider") {
   );
 }
 
-    const item = entry.customer;
-    const inactive = isInactive(item);
-    const outstanding = Number(item?.outstanding || 0);
+const item = entry.customer;
+const inactive = isInactive(item);
+
+const customerKey = String(
+  item?._id ||
+  item?.id ||
+  item?.customer_id ||
+  ""
+);
+
+const hasOutstanding = Object.prototype.hasOwnProperty.call(
+  outstandingById,
+  customerKey
+);
+
+const outstanding = outstandingById[customerKey];
 
     return (
       <Pressable
@@ -208,7 +269,14 @@ if (entry.type === "divider") {
           ]}
           numberOfLines={1}
         >
-          {money(outstanding)}
+     {hasOutstanding ? (
+  money(outstanding)
+) : (
+  <ActivityIndicator
+    size="small"
+    color={COLORS.blue}
+  />
+)}
         </Text>
 
         <View style={styles.colActions}>

@@ -48,9 +48,13 @@ import * as Sharing from "expo-sharing";
 import * as FileSystem from "expo-file-system/legacy";
 
 import {
-  createCustomerReturn,
-  fetchCustomerReturns,
-} from "../../api/customerReturn";
+  fetchCustomers,
+  createCustomer,
+  updateCustomer,
+  fetchCustomerInvoices,
+  fetchCustomerPayments,
+  clearCustomerOutstandingCache,
+} from "../../api/customer";
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
@@ -59,13 +63,7 @@ import {
   fetchProducts,
   createProduct,
 } from "../../api/product";
-import {
-  fetchCustomers,
-  createCustomer,
-    updateCustomer,
-  fetchCustomerInvoices,
-  fetchCustomerPayments,
-} from "../../api/customer";
+
 
 import { printCustomerLedger } from "../../services/printer";
 
@@ -189,6 +187,8 @@ const [showInactiveCustomersPage, setShowInactiveCustomersPage] =
   useState(false);
 const [editingCustomer, setEditingCustomer] = useState(null); // null = add mode
 const [accountRefreshKey, setAccountRefreshKey] = useState(0);
+const [customerOutstandingRefreshKey, setCustomerOutstandingRefreshKey] =
+  useState(0);
 const [transportationFocused, setTransportationFocused] = useState(false);
 
 const handleAddCalculatorItem = (item) => {
@@ -2340,6 +2340,9 @@ const handlePaymentSubmit = async ({
       "✅ CUSTOMER PAYMENT SUCCESS:",
       response
     );
+    // Payment succeeded: invalidate cached outstanding balances
+clearCustomerOutstandingCache();
+setCustomerOutstandingRefreshKey((prev) => prev + 1);
 
     Alert.alert(
       "Payment Received",
@@ -2599,25 +2602,28 @@ const customerId =
 
  
 
-const returnItems = activeCartItems.map((item) => ({
-  product_id: item._id || item.id || null,
-  description:
+const returnItems = activeCartItems.map((item) => {
+  const itemPrice = Number(item.price ?? item.rate ?? 0);
+
+  const itemName =
     item.product_name ||
     item.product ||
     item.item_name ||
     item.name ||
     item.description ||
-    "Calculator item",
-  product_name:
-    item.product_name ||
-    item.product ||
-    item.item_name ||
-    item.name ||
-    item.description ||
-    "Calculator item",
+    "Calculator item";
+
+return {
+  product_id: item.isCalculatorItem
+    ? null
+    : item._id || item.id || null,
+
+  description: itemName,
+  product_name: itemName,
   qty: Number(item.qty) || 0,
-  price: Number(item.price) || 0,
-}));
+  price: itemPrice,
+};
+});
 
 
 
@@ -2640,11 +2646,18 @@ const returnItems = activeCartItems.map((item) => ({
     setIsSubmittingReturn(true);
 
     try {
+console.log("========== CUSTOMER RETURN DEBUG ==========");
+console.log("RETURN CART RAW:", JSON.stringify(activeCartItems, null, 2));
+console.log("RETURN ITEMS PAYLOAD:", JSON.stringify(returnItems, null, 2));
+console.log("CUSTOMER ID:", customerId);
+console.log("==========================================");
 
 const response = await createCustomerReturn({
   customer_id: customerId,
   items: returnItems,
 });
+
+console.log("✅ CUSTOMER RETURN API RESPONSE:", JSON.stringify(response?.data ?? response, null, 2));
 
 const payload = response?.data ?? response;
 const result = payload?.data ?? payload;
@@ -2693,14 +2706,18 @@ navigation.navigate("POSReturnSuccess", {
 
 
  
-    } catch (error) {
-      Alert.alert(
-        "Return Failed",
-        error?.response?.data?.message ||
-          error?.response?.data?.error ||
-          error?.message ||
-          "Unable to process the return. Please try again."
-      );
+} catch (error) {
+  console.log("❌ CUSTOMER RETURN ERROR STATUS:", error?.response?.status);
+  console.log("❌ CUSTOMER RETURN ERROR DATA:", JSON.stringify(error?.response?.data, null, 2));
+  console.log("❌ CUSTOMER RETURN ERROR MESSAGE:", error?.message);
+
+  Alert.alert(
+    "Return Failed",
+    error?.response?.data?.message ||
+      error?.response?.data?.error ||
+      error?.message ||
+      "Unable to process the return. Please try again."
+  );
     } finally {
       setIsSubmittingReturn(false);
     }
@@ -2825,6 +2842,7 @@ onSearchChange={setCatalogSearchText}
   searchValue={customerListSearch}
   onCustomerPress={(customer) => setSelectedCustomerAccount(customer)}
   onPayPress={handleCustomerPay}
+    outstandingRefreshKey={customerOutstandingRefreshKey}
   onPrintSummary={handlePrintCustomerSummary}
   onPrintOutstandingReport={handlePrintOutstandingReport}
   onOpenInactiveCustomers={() => {

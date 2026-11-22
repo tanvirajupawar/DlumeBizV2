@@ -14,7 +14,8 @@ export const buildReceipt = ({
   previousOutstanding,
   totalPayable,
   amountPaid,
-}) => ({
+}) => {
+  const receipt = ({
   companyName: company?.name || "D'LumeBiz",
   companyAddress: [
     company?.address,
@@ -26,8 +27,13 @@ export const buildReceipt = ({
   ]
     .filter(Boolean)
     .join(", "),
-  companyPhone: company?.mobile || "",
-  companyEmail: company?.email || user?.email || "",
+companyPhone: company?.mobile || "",
+companyEmail: company?.email || user?.email || "",
+
+// Company-specific UPI configuration
+upiEnabled: company?.upi?.enabled === true,
+upiId: company?.upi?.upi_id?.trim() || "",
+upiPayeeName: company?.upi?.payee_name?.trim() || "",
 
   invoiceNo: sale.invoice_no || sale.invoiceNo || "",
 invoiceDate: new Date().toISOString(),
@@ -126,4 +132,13 @@ return {
   hsn: item.hsn || "",
 };
 }),
-});
+  });
+
+  console.log("========== RECEIPT UPI DEBUG ==========");
+  console.log("Company UPI:", company?.upi);
+  console.log("Receipt UPI Enabled:", receipt.upiEnabled);
+  console.log("Receipt UPI ID:", receipt.upiId);
+  console.log("Receipt Payee:", receipt.upiPayeeName);
+
+  return receipt;
+};

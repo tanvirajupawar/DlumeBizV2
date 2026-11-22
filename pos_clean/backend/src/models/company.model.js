@@ -113,6 +113,30 @@ const companySchema = new mongoose.Schema(
       trim: true,
     },
 
+
+    // =========================
+// UPI PAYMENT CONFIGURATION
+// =========================
+
+upi: {
+  enabled: {
+    type: Boolean,
+    default: false,
+  },
+
+  upi_id: {
+    type: String,
+    default: "",
+    trim: true,
+  },
+
+  payee_name: {
+    type: String,
+    default: "",
+    trim: true,
+  },
+},
+
    
 
     // =========================

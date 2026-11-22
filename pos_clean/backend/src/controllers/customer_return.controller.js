@@ -93,8 +93,8 @@ if (customerVersionUpdate.modifiedCount !== 1) {
     let totalAmount = 0;
 
     for (const item of items) {
-      const qty = Number(item.qty);
-      const price = Number(item.price);
+const qty = Number(item.qty);
+const price = Number(item.price ?? item.rate);
 
       if (!Number.isFinite(qty) || qty <= 0) {
         await session.abortTransaction();

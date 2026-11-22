@@ -6,6 +6,7 @@ import {
   StyleSheet,
   Pressable,
   TextInput,
+  Switch,
   ScrollView,
   Alert,
   ActivityIndicator,
@@ -47,6 +48,13 @@ const DEFAULT_PROFILE = {
   pincode: "",
   alt_mobile: "",
   subscription_days_left: 0,
+
+  // UPI Payment Settings
+  upi: {
+    enabled: false,
+    upi_id: "",
+    payee_name: "",
+  },
 };
 
 // Map the raw API/company shape into the flat shape this screen
@@ -70,6 +78,11 @@ const mapCompanyToProfile = (companyData, user) => {
     pincode: companyData.pincode || "",
     alt_mobile: companyData.alt_mobile || "",
     subscription_days_left: companyData.subscription_days_left || 0,
+    upi: {
+  enabled: companyData.upi?.enabled ?? false,
+  upi_id: companyData.upi?.upi_id || "",
+  payee_name: companyData.upi?.payee_name || "",
+},
   };
 };
 
@@ -239,6 +252,11 @@ console.log("URL:", `${BASE_URL}/api/companies/me`);
         country: draft.country,
         pincode: draft.pincode,
         alt_mobile: draft.alt_mobile,
+        upi: {
+  enabled: draft.upi?.enabled ?? false,
+  upi_id: draft.upi?.upi_id?.trim() || "",
+  payee_name: draft.upi?.payee_name?.trim() || "",
+},
       },
       {
         headers: {
@@ -663,6 +681,111 @@ const handleFieldFocus = (key) => {
             </View>
 
             <View style={styles.sectionDivider} />
+
+
+{/* UPI Payment Settings */}
+<View style={styles.section}>
+  <View style={styles.centerCol}>
+    <View style={styles.printerCardHeader}>
+      <Ionicons
+        name="qr-code-outline"
+        size={21}
+        color={COLORS.textPrimary}
+        style={styles.printerIcon}
+      />
+      <Text style={styles.sectionTitle}>
+        UPI Payment Settings
+      </Text>
+    </View>
+
+    <View style={styles.upiToggleRow}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.upiToggleTitle}>
+          Enable UPI QR on receipts
+        </Text>
+        <Text style={styles.upiHint}>
+          Customers can scan and pay directly
+        </Text>
+      </View>
+
+      <Switch
+        value={draft.upi?.enabled ?? false}
+        onValueChange={(value) =>
+          setDraft((prev) => ({
+            ...prev,
+            upi: {
+              ...prev.upi,
+              enabled: value,
+            },
+          }))
+        }
+        disabled={!isEditing}
+        trackColor={{
+          false: COLORS.divider,
+          true: COLORS.blue,
+        }}
+        thumbColor="#FFFFFF"
+      />
+    </View>
+
+    {isEditing ? (
+      <>
+        <FormField
+          label="UPI ID"
+          value={draft.upi?.upi_id || ""}
+          onChangeText={(value) =>
+            setDraft((prev) => ({
+              ...prev,
+              upi: {
+                ...prev.upi,
+                upi_id: value,
+              },
+            }))
+          }
+          placeholder="example@upi"
+          keyboardType="email-address"
+        />
+
+        <FormField
+          label="Payee Name"
+          value={draft.upi?.payee_name || ""}
+          onChangeText={(value) =>
+            setDraft((prev) => ({
+              ...prev,
+              upi: {
+                ...prev.upi,
+                payee_name: value,
+              },
+            }))
+          }
+          placeholder="Business name shown during payment"
+        />
+      </>
+    ) : (
+      <>
+        <StaticField
+          label="UPI ID"
+          value={profile.upi?.upi_id}
+        />
+
+        <StaticField
+          label="Payee Name"
+          value={profile.upi?.payee_name}
+        />
+      </>
+    )}
+
+    {draft.upi?.enabled && (
+      <Text style={styles.upiHint}>
+        UPI QR will be printed on receipts once the
+        payment QR feature is implemented.
+      </Text>
+    )}
+  </View>
+</View>
+
+<View style={styles.sectionDivider} />
+
 
             {/* Printer Settings */}
             <View style={styles.section}>
@@ -1206,4 +1329,24 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     marginTop: 2,
   },
+  upiToggleRow: {
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "space-between",
+  marginBottom: SPACING.xl,
+  paddingVertical: SPACING.sm,
+},
+
+upiToggleTitle: {
+  fontSize: 16,
+  fontWeight: "600",
+  color: COLORS.textPrimary,
+},
+
+upiHint: {
+  fontSize: 13,
+  color: COLORS.textMuted,
+  marginTop: SPACING.xs,
+  marginBottom: SPACING.md,
+},
 });

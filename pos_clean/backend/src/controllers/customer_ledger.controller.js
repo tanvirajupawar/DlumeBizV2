@@ -339,3 +339,139 @@ const customerCredit = Math.max(0, -netOutstanding);
     });
   }
 };
+
+
+
+export const getAllCustomerOutstanding = async (req, res) => {
+  try {
+    const companyId = req.user.company_id;
+
+    // Fetch all customers belonging to this company
+    const customers = await Customer.find({
+      company_id: companyId,
+    })
+      .select("_id opening_balance")
+      .lean();
+
+    const customerIds = customers.map((c) => c._id);
+
+    // Fetch all financial records in parallel
+    const [sales, payments, returns, refunds] = await Promise.all([
+      Sale.find({
+        company_id: companyId,
+        customer_id: { $in: customerIds },
+      })
+        .select("customer_id total_amount")
+        .lean(),
+
+      Payment.find({
+        company_id: companyId,
+        customer_id: { $in: customerIds },
+      })
+        .select("customer_id amount")
+        .lean(),
+
+      CustomerReturn.find({
+        company_id: companyId,
+        customer_id: { $in: customerIds },
+      })
+        .select("customer_id total_amount")
+        .lean(),
+
+      CustomerLedger.find({
+        company_id: companyId,
+        customer_id: { $in: customerIds },
+        type: "REFUND",
+      })
+        .select("customer_id debit")
+        .lean(),
+    ]);
+
+    // Prepare totals for every customer
+    const totals = {};
+
+    customers.forEach((customer) => {
+      const id = String(customer._id);
+
+      totals[id] = {
+        opening_balance: Number(customer.opening_balance || 0),
+        total_sales: 0,
+        total_payments: 0,
+        total_returns: 0,
+        total_refunds: 0,
+      };
+    });
+
+    // Add sales
+    sales.forEach((sale) => {
+      const id = String(sale.customer_id);
+
+      if (totals[id]) {
+        totals[id].total_sales += Number(sale.total_amount || 0);
+      }
+    });
+
+    // Add payments
+    payments.forEach((payment) => {
+      const id = String(payment.customer_id);
+
+      if (totals[id]) {
+        totals[id].total_payments += Number(payment.amount || 0);
+      }
+    });
+
+    // Add returns
+    returns.forEach((customerReturn) => {
+      const id = String(customerReturn.customer_id);
+
+      if (totals[id]) {
+        totals[id].total_returns += Number(
+          customerReturn.total_amount || 0
+        );
+      }
+    });
+
+    // Add refunds
+    refunds.forEach((refund) => {
+      const id = String(refund.customer_id);
+
+      if (totals[id]) {
+        totals[id].total_refunds += Number(refund.debit || 0);
+      }
+    });
+
+    // Calculate outstanding using the existing ledger formula
+    const outstanding = Object.entries(totals).map(([customerId, t]) => {
+      const netOutstanding =
+        t.opening_balance +
+        t.total_sales -
+        t.total_payments -
+        t.total_returns +
+        t.total_refunds;
+
+      return {
+        customer_id: customerId,
+        opening_balance: t.opening_balance,
+        total_sales: t.total_sales,
+        total_payments: t.total_payments,
+        total_returns: t.total_returns,
+        total_refunds: t.total_refunds,
+        outstanding: Number(Math.max(0, netOutstanding).toFixed(2)),
+        customer_credit: Number(Math.max(0, -netOutstanding).toFixed(2)),
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: outstanding,
+    });
+  } catch (error) {
+    console.error("Get all customer outstanding error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch customer outstanding",
+      error: error.message,
+    });
+  }
+};

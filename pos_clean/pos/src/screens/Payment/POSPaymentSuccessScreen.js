@@ -14,6 +14,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import Share from "react-native-share";
 import { Ionicons, MaterialCommunityIcons, Feather } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { clearCustomerOutstandingCache } from "../../api/customer";
 import Svg, { Circle } from "react-native-svg";
 import {
   getReceiptPrinterType,
@@ -283,8 +284,12 @@ console.log("WHATSAPP SHARE RESULT:", shareResult);
   }
 };
 
-  useEffect(() => {
-    Animated.sequence([
+
+useEffect(() => {
+  // Refresh outstanding balances after a successful transaction
+  clearCustomerOutstandingCache();
+
+  Animated.sequence([
       Animated.timing(circleAnim, {
         toValue: 1,
         duration: 450,

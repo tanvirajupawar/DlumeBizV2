@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+
 import {
   View,
   Text,
@@ -16,6 +17,7 @@ import { useAuth } from "../../context/AuthContext";
 import { createSale, updateSale } from "../../api/sale";
 import { createPayment } from "../../api/payment";
 import { buildReceipt } from "../../utils/buildReceipt";
+import { fetchAllCustomerOutstanding } from "../../api/customer";
 
 const THEME = "#242E43";
 const MAX_CONTENT_WIDTH = 720;
@@ -60,7 +62,8 @@ console.log("✏️ CHECKOUT EDIT DEBUG:", {
   const [processingMethod, setProcessingMethod] = useState(null);
 
   // if the sale is created but the payment fails, a retry must not create a 2nd sale
-  const saleRef = useRef(null);
+const saleRef = useRef(null);
+const receiptPreviousOutstandingRef = useRef(null);
 
   const handleSelectPayment = async (option) => {
     if (processingMethod) return;
@@ -81,6 +84,45 @@ let actualPaidAmount = 0;
     try {
       if (!saleRef.current) {
         const customerId = customer?._id || customer?.id || null;
+
+        // Fetch the customer's actual previous outstanding from backend
+// BEFORE creating this invoice.
+if (receiptPreviousOutstandingRef.current === null) {
+  if (!isEditMode && customerId) {
+    try {
+      const outstandingResponse = await fetchAllCustomerOutstanding(true);
+
+      const outstandingRows = outstandingResponse?.data || [];
+
+      const customerOutstanding = outstandingRows.find(
+        (item) =>
+          String(
+            item.customer_id || item._id || item.id || ""
+          ) === String(customerId)
+      );
+
+      receiptPreviousOutstandingRef.current = Number(
+        customerOutstanding?.outstanding ?? previousOutstanding ?? 0
+      );
+
+      console.log(
+        "✅ BACKEND PREVIOUS OUTSTANDING:",
+        receiptPreviousOutstandingRef.current
+      );
+    } catch (error) {
+      console.log(
+        "❌ PREVIOUS OUTSTANDING FETCH ERROR:",
+        error?.response?.data || error?.message
+      );
+
+      throw error;
+    }
+  } else {
+    // Keep the existing value for invoice edits or when no customer is selected.
+    receiptPreviousOutstandingRef.current =
+      Number(previousOutstanding) || 0;
+  }
+}
 
 
 const payload = {
@@ -204,7 +246,8 @@ receipt: {
     discountValue: Number(discount) || 0,
     tax,
     invoiceAmount: Number(discountedGrandTotal) || 0,
-    previousOutstanding: Number(previousOutstanding) || 0,
+    previousOutstanding:
+  Number(receiptPreviousOutstandingRef.current) || 0,
     totalPayable: Number(totalPayable) || 0,
     amountPaid: actualPaidAmount,
   }),

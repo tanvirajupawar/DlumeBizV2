@@ -140,9 +140,10 @@ export const updateMyCompany = async (req, res) => {
       state,
       country,
       pincode,
-      gst,
-      pan,
-      logo,
+    gst,
+pan,
+upi,
+logo,
       logo_name,
       letter_name,
       letter_head,
@@ -208,6 +209,24 @@ export const updateMyCompany = async (req, res) => {
 
     if (gst !== undefined) company.gst = gst.trim();
     if (pan !== undefined) company.pan = pan.trim();
+
+    // =========================
+// UPI PAYMENT CONFIGURATION
+// =========================
+
+if (upi !== undefined) {
+  if (typeof upi.enabled === "boolean") {
+    company.upi.enabled = upi.enabled;
+  }
+
+  if (upi.upi_id !== undefined) {
+    company.upi.upi_id = upi.upi_id.trim();
+  }
+
+  if (upi.payee_name !== undefined) {
+    company.upi.payee_name = upi.payee_name.trim();
+  }
+}
 
     // =========================
     // BRANDING

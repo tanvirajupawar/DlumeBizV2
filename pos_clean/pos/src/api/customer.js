@@ -43,3 +43,37 @@ export const fetchCustomerLedger = async (customerId) => {
   const response = await api.get(`/customer-ledger/${customerId}`);
   return response.data;
 };
+
+// Cache customer outstanding data in memory
+let customerOutstandingCache = null;
+let customerOutstandingPromise = null;
+
+export const fetchAllCustomerOutstanding = async (forceRefresh = false) => {
+  // Return cached data if available
+  if (!forceRefresh && customerOutstandingCache) {
+    return customerOutstandingCache;
+  }
+
+  // Avoid duplicate API calls while one is already running
+  if (!forceRefresh && customerOutstandingPromise) {
+    return customerOutstandingPromise;
+  }
+
+  customerOutstandingPromise = api
+    .get("/customer-ledger/outstanding")
+    .then((response) => {
+      customerOutstandingCache = response.data;
+      return response.data;
+    })
+    .finally(() => {
+      customerOutstandingPromise = null;
+    });
+
+  return customerOutstandingPromise;
+};
+
+// Clear cache when customer balances change
+export const clearCustomerOutstandingCache = () => {
+  customerOutstandingCache = null;
+  customerOutstandingPromise = null;
+};
