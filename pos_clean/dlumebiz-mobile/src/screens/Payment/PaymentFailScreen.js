@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, Animated } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import COLORS from "../../constants/colors";
+import COLORS from "../constants/colors";
 
 export default function PaymentFailScreen({ route, navigation }) {
   const { amount, reason = "Transaction failed", routes } = route.params;

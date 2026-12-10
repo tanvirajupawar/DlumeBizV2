@@ -4,6 +4,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import * as IntentLauncher from "expo-intent-launcher";
 import { Platform, Alert } from "react-native";
+import { viewInvoice, fetchSales } from "../../api/SalesApi";
 
 // Convert downloaded PDF data into Base64 for Expo FileSystem
 const arrayBufferToBase64 = (buffer) => {

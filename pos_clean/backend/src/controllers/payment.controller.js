@@ -316,21 +316,13 @@ currentRemaining = Math.max(
 
 
 
-/* 5A. Validate payment against selected invoice only */
-if (sale) {
-  if (currentRemaining <= 0) {
-    return res.status(400).json({
-      success: false,
-      message: "This invoice has no pending balance.",
-    });
-  }
+/* 5A. Validate against CUSTOMER total outstanding */
 
-  if (paymentAmount > currentRemaining + 0.000001) {
-    return res.status(400).json({
-      success: false,
-      message: `Payment cannot exceed this invoice's pending amount of ${currentRemaining.toFixed(2)}.`,
-    });
-  }
+if (sale && currentRemaining <= 0) {
+  return res.status(400).json({
+    success: false,
+    message: "This invoice has no pending balance.",
+  });
 }
 
 
@@ -405,55 +397,7 @@ if (currentRemaining > 0 && remainingPayment > 0) {
 }
 
 
-// --------------------------------
-// 7B. OPENING BALANCE
-// --------------------------------
 
-let openingBalancePayment = 0;
-
-if (
-  !sale &&
-  remainingPayment > 0 &&
-  customer &&
-  company.payment_mode === "CREDIT"
-) {
-  const originalOpeningBalance = Number(
-    customer.opening_balance || 0
-  );
-
-  const openingBalancePayments = await CustomerLedger.find({
-    company_id: companyId,
-    customer_id: customer._id,
-    type: "PAYMENT",
-    sale_id: null,
-    description: "Payment against opening balance",
-  })
-    .session(session)
-    .lean();
-
-  const openingBalancePaid = openingBalancePayments.reduce(
-    (total, entry) =>
-      total + Number(entry.credit || 0),
-    0
-  );
-
-const remainingOpeningBalance = Math.max(
-  0,
-  Math.round(
-    (
-   originalOpeningBalance - openingBalancePaid
-    ) * 100
-  ) / 100
-);
-
-
-  openingBalancePayment = Math.min(
-    remainingPayment,
-    remainingOpeningBalance
-  );
-
-  remainingPayment -= openingBalancePayment;
-}
 
 
 // --------------------------------
@@ -462,7 +406,6 @@ const remainingOpeningBalance = Math.max(
 // --------------------------------
 
 if (
-  !sale &&
   remainingPayment > 0 &&
   customer &&
   company.payment_mode === "CREDIT"
@@ -536,6 +479,56 @@ const previousRemaining = Math.max(
 
     remainingPayment -= amountForPreviousSale;
   }
+}
+
+
+// --------------------------------
+// 7B. OPENING BALANCE
+// --------------------------------
+
+let openingBalancePayment = 0;
+
+if (
+  remainingPayment > 0 &&
+  customer &&
+  company.payment_mode === "CREDIT"
+) {
+  const originalOpeningBalance = Number(
+    customer.opening_balance || 0
+  );
+
+  const openingBalancePayments = await CustomerLedger.find({
+    company_id: companyId,
+    customer_id: customer._id,
+    type: "PAYMENT",
+    sale_id: null,
+    description: "Payment against opening balance",
+  })
+    .session(session)
+    .lean();
+
+  const openingBalancePaid = openingBalancePayments.reduce(
+    (total, entry) =>
+      total + Number(entry.credit || 0),
+    0
+  );
+
+const remainingOpeningBalance = Math.max(
+  0,
+  Math.round(
+    (
+   originalOpeningBalance - openingBalancePaid
+    ) * 100
+  ) / 100
+);
+
+
+  openingBalancePayment = Math.min(
+    remainingPayment,
+    remainingOpeningBalance
+  );
+
+  remainingPayment -= openingBalancePayment;
 }
 
 let netOutstandingBeforePayment = null;

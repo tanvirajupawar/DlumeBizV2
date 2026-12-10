@@ -53,6 +53,8 @@ import {
   updateCustomer,
   fetchCustomerInvoices,
   fetchCustomerPayments,
+  fetchCustomerReturns,
+  createCustomerReturn,
   clearCustomerOutstandingCache,
 } from "../../api/customer";
 

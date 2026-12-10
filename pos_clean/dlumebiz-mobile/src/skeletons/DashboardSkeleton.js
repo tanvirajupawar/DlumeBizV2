@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { View, StyleSheet, Animated, Dimensions } from "react-native";
-import COLORS from "../../constants/colors";
+import COLORS from "../constants/colors";
 
 const { width } = Dimensions.get("window");
 

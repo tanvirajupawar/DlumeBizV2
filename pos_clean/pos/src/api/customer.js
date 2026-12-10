@@ -1,3 +1,4 @@
+
 import api from "./axios";
 
 export const fetchCustomers = async () => {
@@ -44,17 +45,15 @@ export const fetchCustomerLedger = async (customerId) => {
   return response.data;
 };
 
-// Cache customer outstanding data in memory
+// Customer outstanding cache
 let customerOutstandingCache = null;
 let customerOutstandingPromise = null;
 
 export const fetchAllCustomerOutstanding = async (forceRefresh = false) => {
-  // Return cached data if available
   if (!forceRefresh && customerOutstandingCache) {
     return customerOutstandingCache;
   }
 
-  // Avoid duplicate API calls while one is already running
   if (!forceRefresh && customerOutstandingPromise) {
     return customerOutstandingPromise;
   }
@@ -72,8 +71,20 @@ export const fetchAllCustomerOutstanding = async (forceRefresh = false) => {
   return customerOutstandingPromise;
 };
 
-// Clear cache when customer balances change
 export const clearCustomerOutstandingCache = () => {
   customerOutstandingCache = null;
   customerOutstandingPromise = null;
+};
+
+// Customer Returns
+export const createCustomerReturn = async (payload) => {
+  const response = await api.post("/customer-returns", payload);
+  return response.data;
+};
+
+export const fetchCustomerReturns = async (customerId) => {
+  const response = await api.get(
+    `/customer-returns?customer_id=${customerId}`
+  );
+  return response.data;
 };

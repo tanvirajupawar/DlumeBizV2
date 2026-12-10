@@ -163,7 +163,7 @@ const mapInvoice = (inv, returnsBySalesId) => {
 
   const companyName = customer.company_name || "Walk-in";
 
-  const items = (inv.items || []).map((d) => {
+ const items = (inv.items || []).map((d, idx) => {
     const prod = d.product_id || {};
     const rate = Number(d.price || d.rate || 0);
 const bags = Number(d.bags || 0);
@@ -178,11 +178,16 @@ const units = Number(d.units_per_bag ?? d.units ?? 0);
     const amount =
       Number(d.amount || d.total) > 0 ? Number(d.amount || d.total) : qty * rate;
 
-    const isCalculatorItem =
-      !d.product_id &&
-      !prod._id &&
+const isCalculatorItem =
+  !d.product_id &&
+  !prod._id &&
+  (
+    String(inv.sale_mode || "").toUpperCase() === "CALCULATOR" ||
+    (
       typeof d.product_name === "string" &&
-      d.product_name.startsWith("Item (");
+      d.product_name.startsWith("Item (")
+    )
+  );
 
     return {
       id: d._id || prod._id || `${invId}-${Math.random()}`,
@@ -190,13 +195,13 @@ const units = Number(d.units_per_bag ?? d.units ?? 0);
 
       isCalculatorItem,
 
-      name: isCalculatorItem
-        ? `${qty} × ₹${rate}`
-        : prod.product ||
-          prod.name ||
-          d.product_name ||
-          d.item_name ||
-          "—",
+name: isCalculatorItem
+  ? `Item ${idx + 1}`
+  : prod.product ||
+    prod.name ||
+    d.product_name ||
+    d.item_name ||
+    "—",
 
       product_name: isCalculatorItem
         ? ""
