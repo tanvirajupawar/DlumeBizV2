@@ -53,11 +53,16 @@ invoiceDate: new Date().toISOString(),
   paymentMode,
   transportationDetails: transportationDetails || "",
 
-  subtotal: Number(subtotal) || 0,
-  totalDiscount: discountValue,
-  totalTax: Number(tax) || 0,
-  finalPaymentAmount: invoiceAmount,
-  amountReceived: amountPaid,
+subtotal: Number(subtotal) || 0,
+
+// Discount fields for native receipt printer
+discountValue: Number(discountValue) || 0,
+discount: Number(discountValue) || 0,
+totalDiscount: Number(discountValue) || 0,
+
+totalTax: Number(tax) || 0,
+finalPaymentAmount: Number(invoiceAmount) || 0,
+amountReceived: Number(amountPaid) || 0,
 
   // account values
   invoiceAmount,

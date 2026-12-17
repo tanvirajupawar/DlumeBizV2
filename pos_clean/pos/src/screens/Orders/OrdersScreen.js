@@ -501,10 +501,14 @@ transportationDetails: order.transportationDetails || "",
       : order.customer,
 
   paymentMode: order.paymentMode || order.paymentStatus || "",
-subtotal: order.subTotal,
-totalDiscount: order.discount,
-totalTax: order.tax,
-grandTotal: order.grandTotal,
+subtotal: Number(order.subTotal) || 0,
+
+discountValue: Number(order.discount) || 0,
+discount: Number(order.discount) || 0,
+totalDiscount: Number(order.discount) || 0,
+
+totalTax: Number(order.tax) || 0,
+grandTotal: Number(order.grandTotal) || 0,
 
 amountReceived: order.paidAmount,
 

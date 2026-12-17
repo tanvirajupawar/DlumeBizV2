@@ -4,3 +4,4 @@ const VARIABLE = {
 };
 
 export default VARIABLE;
+

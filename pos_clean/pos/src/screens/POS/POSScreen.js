@@ -33,6 +33,7 @@ import OrderPane from "../../components/OrderPane";
 import CartPanel from "../../components/CartPanel";
 import HeldCartsSheet from "../../components/HeldCartsSheet";
 import QuickQtyModal from "../../components/QuickQtyModal";
+import QuickAddItemModal from "../../components/QuickAddItemModal";
 import UnitPickerModal from "../../components/UnitPickerModal";
 import { getUnitOptions, getDefaultUnit, getListPrice } from "../../utils/unitOptions";
 import { WALK_IN_CUSTOMER } from "../../components/CustomerSelector";
@@ -131,6 +132,8 @@ const [searchText, setSearchText] = useState(""); // POS dashboard search
 const [catalogSearchText, setCatalogSearchText] = useState(""); // Products list search
 const [cartItems, setCartItems] = useState([]);
 const [isReturnMode, setIsReturnMode] = useState(false);
+const [quickAddModalVisible, setQuickAddModalVisible] = useState(false);
+const [quickAddSaving, setQuickAddSaving] = useState(false);
 
 // Invoice currently being edited
 const [editingInvoice, setEditingInvoice] = useState(null);
@@ -763,26 +766,8 @@ const handleEditInvoice = (invoice) => {
   };
 
 
-
 const handleAddProductFromPOS = () => {
-  const productCategories = categories.filter(
-    (category) => category._id !== "all"
-  );
-
-  handleOpenProductForm({
-    product: null,
-    categories: productCategories,
-    initialCategoryId:
-      activeCategory === "all" ? "" : activeCategory,
-
-    // Show only the quick-add fields in POS
-    posQuickAdd: true,
-
-    onSave: async (formData) => {
-      await createProduct(formData);
-      await loadProducts({ silent: true });
-    },
-  });
+  setQuickAddModalVisible(true);
 };
 
 
@@ -2978,12 +2963,41 @@ setEditingCategory(null);
   onClose={() => setPickerProduct(null)}
 />
 
-<QuickQtyModal
-  visible={!!quickAddProduct}
-  product={quickAddProduct}
-  initialUnits={quickPrefillUnits}
-  onClose={closeEntry}
-  onAdd={handleQuickAdd}
+<QuickAddItemModal
+  visible={quickAddModalVisible}
+  saving={quickAddSaving}
+  onClose={() => {
+    if (!quickAddSaving) {
+      setQuickAddModalVisible(false);
+    }
+  }}
+  onSave={async (formData) => {
+    try {
+      setQuickAddSaving(true);
+
+      await createProduct(formData);
+
+      await loadProducts({ silent: true });
+
+      setQuickAddModalVisible(false);
+
+      Alert.alert("Success", "Item added successfully.");
+    } catch (error) {
+      console.log(
+        "QUICK ADD PRODUCT ERROR:",
+        error.response?.data || error.message
+      );
+
+      Alert.alert(
+        "Unable to Add Item",
+        error.response?.data?.message ||
+          error.response?.data?.error ||
+          "Something went wrong while adding the item."
+      );
+    } finally {
+      setQuickAddSaving(false);
+    }
+  }}
 />
 
 
