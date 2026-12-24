@@ -25,7 +25,7 @@ import axios from "axios";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { COLORS, SPACING, RADIUS } from "../../components/Colors";
 
-const BASE_URL = "https://back.dlumebiz.com";
+const BASE_URL = "http://192.168.1.15:3001";
 
 // 🖨️ Existing native Bluetooth printer module
 const { BluetoothPrinter } = NativeModules;
@@ -78,6 +78,11 @@ const mapCompanyToProfile = (companyData, user) => {
     pincode: companyData.pincode || "",
     alt_mobile: companyData.alt_mobile || "",
     subscription_days_left: companyData.subscription_days_left || 0,
+    receipt_size: companyData.receipt_size || "58mm",
+
+    show_size: companyData.show_size !== false,
+    show_bags_units: companyData.show_bags_units !== false,
+
     upi: {
   enabled: companyData.upi?.enabled ?? false,
   upi_id: companyData.upi?.upi_id || "",
@@ -245,6 +250,9 @@ console.log("URL:", `${BASE_URL}/api/companies/me`);
         owner_name: draft.owner_name,
         owner_mobile: draft.owner_mobile,
         owner_email: draft.owner_email,
+        receipt_size: draft.receipt_size || "58mm",
+           show_size: draft.show_size !== false,
+        show_bags_units: draft.show_bags_units !== false,
         address: draft.address,
         area: draft.area,
         city: draft.city,
@@ -339,34 +347,28 @@ const handleFieldFocus = (key) => {
     }
   };
 
-  const requestBluetoothPermissions = async () => {
-    if (Platform.OS !== "android") {
-      return true;
-    }
 
+const requestBluetoothPermissions = async () => {
+  if (Platform.OS !== "android") {
+    return true;
+  }
+
+  try {
     if (Platform.Version >= 31) {
-      const result = await PermissionsAndroid.requestMultiple([
-        PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
-        PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
-      ]);
+      const result = await PermissionsAndroid.request(
+        PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT
+      );
 
-      const scanGranted =
-        result[PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN] ===
-        PermissionsAndroid.RESULTS.GRANTED;
-
-      const connectGranted =
-        result[PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT] ===
-        PermissionsAndroid.RESULTS.GRANTED;
-
-      return scanGranted && connectGranted;
+      return result === PermissionsAndroid.RESULTS.GRANTED;
     }
 
-    const result = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.BLUETOOTH
-    );
+    return true;
+  } catch (error) {
+    console.log("Bluetooth permission error:", error);
+    return false;
+  }
+};
 
-    return result === PermissionsAndroid.RESULTS.GRANTED;
-  };
 
   const loadPairedDevices = async () => {
     try {
@@ -786,7 +788,36 @@ const handleFieldFocus = (key) => {
 
 <View style={styles.sectionDivider} />
 
+{/* Item Field Settings */}
+<View style={styles.section}>
+  <View style={styles.centerCol}>
+    <Text style={styles.sectionTitle}>Item Fields</Text>
 
+    <View style={styles.upiToggleRow}>
+      <Text style={styles.upiToggleTitle}>Show Size</Text>
+      <Switch
+        value={draft.show_size !== false}
+        onValueChange={(value) => updateField("show_size", value)}
+        disabled={!isEditing}
+        trackColor={{ false: COLORS.divider, true: COLORS.blue }}
+        thumbColor="#FFFFFF"
+      />
+    </View>
+
+    <View style={styles.upiToggleRow}>
+      <Text style={styles.upiToggleTitle}>Show B × U</Text>
+      <Switch
+        value={draft.show_bags_units !== false}
+        onValueChange={(value) => updateField("show_bags_units", value)}
+        disabled={!isEditing}
+        trackColor={{ false: COLORS.divider, true: COLORS.blue }}
+        thumbColor="#FFFFFF"
+      />
+    </View>
+  </View>
+</View>
+
+<View style={styles.sectionDivider} />
             {/* Printer Settings */}
             <View style={styles.section}>
               <View style={styles.centerCol}>
@@ -799,6 +830,39 @@ const handleFieldFocus = (key) => {
                   />
                   <Text style={styles.sectionTitle}>Printer Settings</Text>
                 </View>
+
+                <View style={styles.paperSizeContainer}>
+  <Text style={styles.label}>Receipt Paper Size</Text>
+
+  <View style={styles.paperSizeOptions}>
+    {["58mm", "80mm"].map((size) => (
+      <Pressable
+        key={size}
+        onPress={() =>
+          setDraft((prev) => ({
+            ...prev,
+            receipt_size: size,
+          }))
+        }
+        disabled={!isEditing}
+        style={[
+          styles.paperSizeButton,
+          draft.receipt_size === size && styles.paperSizeButtonActive,
+          !isEditing && styles.paperSizeButtonDisabled,
+        ]}
+      >
+        <Text
+          style={[
+            styles.paperSizeText,
+            draft.receipt_size === size && styles.paperSizeTextActive,
+          ]}
+        >
+          {size}
+        </Text>
+      </Pressable>
+    ))}
+  </View>
+</View>
 
                 <View style={styles.printerInfoRow}>
                   <Text style={styles.label}>Receipt Printer</Text>
@@ -1348,5 +1412,41 @@ upiHint: {
   color: COLORS.textMuted,
   marginTop: SPACING.xs,
   marginBottom: SPACING.md,
+},
+paperSizeContainer: {
+  marginBottom: SPACING.lg,
+},
+
+paperSizeOptions: {
+  flexDirection: "row",
+  gap: SPACING.sm,
+},
+
+paperSizeButton: {
+  paddingVertical: SPACING.sm,
+  paddingHorizontal: SPACING.xl,
+  borderWidth: 1,
+  borderColor: COLORS.divider,
+  borderRadius: RADIUS.md,
+  backgroundColor: COLORS.card,
+},
+
+paperSizeButtonActive: {
+  backgroundColor: COLORS.blue,
+  borderColor: COLORS.blue,
+},
+
+paperSizeButtonDisabled: {
+  opacity: 0.8,
+},
+
+paperSizeText: {
+  fontSize: 15,
+  fontWeight: "600",
+  color: COLORS.textPrimary,
+},
+
+paperSizeTextActive: {
+  color: "#FFFFFF",
 },
 });

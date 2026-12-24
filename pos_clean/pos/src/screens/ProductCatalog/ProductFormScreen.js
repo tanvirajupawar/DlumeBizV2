@@ -25,6 +25,7 @@ import { CategoryDropdown } from "./ProductCatalogScreen";
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { COLORS, SPACING, RADIUS } from "../../components/Colors";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const MAX_CONTENT_WIDTH = 720;
 
@@ -209,65 +210,74 @@ const applyAdjustment = (direction) => {
     scrollFocusedInputIntoView();
   }, [scrollFocusedInputIntoView]);
 
-  // This is the ONLY place in the app the product image can be changed —
-  // the catalog's category-tab cards are read-only for images.
-  const pickImage = async () => {
-    const { status } =
-      await ImagePicker.requestMediaLibraryPermissionsAsync();
+  
+const pickImage = async () => {
+  const { status } =
+    await ImagePicker.requestMediaLibraryPermissionsAsync();
 
-    if (status !== "granted") {
-      Alert.alert("Permission Required");
-      return;
-    }
+  if (status !== "granted") {
+    Alert.alert("Permission Required");
+    return;
+  }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      allowsEditing: false,
-      quality: 0.8,
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ["images"],
+    allowsEditing: false,
+    quality: 0.8,
+  });
+
+  if (result.canceled) return;
+
+  try {
+    setUploadingImage(true);
+
+    const imageUri = result.assets[0].uri;
+
+    // Convert to Base64
+    const base64 = await FileSystem.readAsStringAsync(imageUri, {
+      encoding: "base64",
     });
 
-    if (result.canceled) return;
+const authData = await AsyncStorage.getItem("dlumebiz_auth");
+const parsedAuth = authData ? JSON.parse(authData) : null;
+const accessToken = parsedAuth?.accessToken;
 
-    try {
-      setUploadingImage(true);
-      const imageUri = result.assets[0].uri;
+if (!accessToken) {
+  throw new Error("Please login again. Access token not found.");
+}
 
-      // Show local preview immediately
-      updateField("image", imageUri);
+const response = await fetch(
+  "http://192.168.1.15:3001/api/upload/product-image",
+  {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      image: `data:image/jpeg;base64,${base64}`,
+    }),
+  }
+);
 
-      // Convert to Base64
-      const base64 = await FileSystem.readAsStringAsync(imageUri, {
-        encoding: "base64",
-      });
+    const data = await response.json();
 
-      const response = await fetch(
-        "https://back.dlumebiz.com/api/upload/product-image",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            image: `data:image/jpeg;base64,${base64}`,
-          }),
-        }
-      );
-
-      const data = await response.json();
-
-      if (data.success) {
-        updateField("image", data.image.url);
-        setUploadingImage(false);
-        Alert.alert("Success", "Image uploaded successfully.");
-      } else {
-        setUploadingImage(false);
-        Alert.alert("Upload Failed", data.message);
-      }
-    } catch (err) {
-      setUploadingImage(false);
-      Alert.alert("Error", "Failed to upload image.");
+    if (!response.ok || !data.success || !data.image?.url) {
+      throw new Error(data.message || "Image upload failed");
     }
-  };
+
+    // Save only the permanent ImageKit URL
+    updateField("image", data.image.url);
+
+    Alert.alert("Success", "Image uploaded successfully.");
+  } catch (err) {
+    console.error("Product image upload error:", err);
+    Alert.alert("Upload Failed", err.message || "Failed to upload image.");
+  } finally {
+    setUploadingImage(false);
+  }
+};
+
 
   const validate = () => {
     const nextErrors = {};

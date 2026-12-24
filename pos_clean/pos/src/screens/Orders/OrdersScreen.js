@@ -512,7 +512,7 @@ grandTotal: Number(order.grandTotal) || 0,
 
 amountReceived: order.paidAmount,
 
-  receipt_size: "58mm",
+  receipt_size: company?.receipt_size || "58mm",
   isGSTUser: false,
   isIntraState: true,
 
@@ -748,8 +748,8 @@ hideRefund = false,
 
 // ─── Item table (mirrors web InvoiceDetailPanel) ──────────────────────────
 
-function ItemTable({ items, isCalculatorOrder = false }) {
-  const showBagsUnits = !isCalculatorOrder;
+function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU = true }) {
+  const showBagsUnits = !isCalculatorOrder && showBU;
 
   const totalQty = (items || []).reduce(
     (total, item) => total + Number(item.qty || 0),
@@ -779,9 +779,11 @@ function ItemTable({ items, isCalculatorOrder = false }) {
     <Text style={styles.itHeaderCell}>Desc</Text>
   </View>
 
+{showSize && (
   <View style={styles.itColSize}>
     <Text style={styles.itHeaderCell}>Size</Text>
   </View>
+)}
 
   {showBagsUnits && (
     <View style={styles.itColBagsUnits}>
@@ -831,22 +833,18 @@ function ItemTable({ items, isCalculatorOrder = false }) {
 </View>
 
 <View style={styles.itColType}>
- <Text style={styles.itCell}>
-  {item.type || "—"}
-</Text>
+  <Text style={styles.itCell}>{item.type || "—"}</Text>
 </View>
 
 <View style={styles.itColDesc}>
-  <Text style={[styles.itCell]}>
-    {item.description || "—"}
-  </Text>
+  <Text style={styles.itCell}>{item.description || "—"}</Text>
 </View>
 
-<View style={styles.itColSize}>
-  <Text style={[styles.itCell]}>
-    {item.size || "—"}
-  </Text>
-</View>
+{showSize && (
+  <View style={styles.itColSize}>
+    <Text style={styles.itCell}>{item.size || "—"}</Text>
+  </View>
+)}
 
       {showBagsUnits && (
   <View style={styles.itColBagsUnits}>
@@ -890,7 +888,7 @@ function ItemTable({ items, isCalculatorOrder = false }) {
 
 <View style={styles.itColType} />
 <View style={styles.itColDesc} />
-<View style={styles.itColSize} />
+{showSize && <View style={styles.itColSize} />}
 
 {showBagsUnits && <View style={styles.itColBagsUnits} />}
 
@@ -1254,6 +1252,18 @@ useEffect(() => {
         new Date(b.date || 0) - new Date(a.date || 0)
     );
 
+  const getReceipt = () => {
+    const modes = [
+      ...new Set(orderPayments.map((p) => p.method).filter((m) => m && m !== "-")),
+    ].join(", ");
+
+    return {
+      ...buildReceiptFromOrder(order, company, user),
+      paymentMode:
+        modes || order.paymentMode || (order.paidAmount > 0 ? "-" : "Credit"),
+    };
+  };
+
   const orderReturns = (returns || [])
     .filter((r) => returnBelongsToOrder(r, order))
     .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
@@ -1285,25 +1295,49 @@ const handlePrint = async () => {
   setPrinting(true);
 
   try {
-    const receipt = buildReceiptFromOrder(order, company, user);
+    const receipt = getReceipt();
 
-    console.log(
-      "ORDERS SCREEN RECEIPT:",
-      JSON.stringify(receipt, null, 2)
-    );
+    // must come AFTER receipt is created
+    console.log("SAVED SIZE:", company?.receipt_size, "SENT:", receipt.receipt_size);
 
 const outcome = await printReceipt({
   ...receipt,
+  show_size: company?.showSize ?? company?.show_size ?? true,
+  show_bags_units: company?.showBagsUnits ?? company?.show_bags_units ?? true,
   isReprint: true,
 });
+
     if (!outcome?.success) {
-      console.error(
-        "Print failed:",
+      Alert.alert(
+        "Print Failed",
         outcome?.error?.message || "Unable to print this invoice."
       );
     }
   } catch (err) {
     console.error("Print error:", err?.message || err);
+    Alert.alert("Print Failed", err?.message || "Unable to print this invoice.");
+  } finally {
+    setPrinting(false);
+  }
+};
+
+const handlePrint80 = async () => {
+  if (printing) return;
+  setPrinting(true);
+
+  try {
+    const receipt = getReceipt();
+
+await NativeModules.BluetoothPrinter.printReceipt80(
+  JSON.stringify({
+    ...receipt,
+    show_size: company?.showSize ?? company?.show_size ?? true,
+    show_bags_units: company?.showBagsUnits ?? company?.show_bags_units ?? true,
+    isReprint: true,
+  })
+);
+  } catch (err) {
+    Alert.alert("Print Failed", err?.message || "Unable to print this invoice.");
   } finally {
     setPrinting(false);
   }
@@ -1311,7 +1345,14 @@ const outcome = await printReceipt({
 
 const handleShare = async () => {
   try {
-    const receipt = buildReceiptFromOrder(order, company, user);
+    const receipt = getReceipt();
+
+    console.log("RECEIPT COLUMN SETTINGS:", {
+  companyShowSize: company?.showSize,
+  companyShowBagsUnits: company?.showBagsUnits,
+  companyShowSizeSnake: company?.show_size,
+  companyShowBagsSnake: company?.show_bags_units,
+});
 
     // Detect the currently connected printer type
     const printerType = await getReceiptPrinterType();
@@ -1527,9 +1568,11 @@ const handleDelete = () => {
             {/* ── Item Summary (new table) ── */}
             <Text style={styles.sectionHeading}>Item Summary</Text>
             <View style={styles.itemTableCard}>
-           <ItemTable
+<ItemTable
   items={order.items}
   isCalculatorOrder={isCalculatorOrder}
+  showSize={company?.show_size !== false}
+  showBU={company?.show_bags_units !== false}
 />
             </View>
 
@@ -1722,17 +1765,13 @@ const handleDelete = () => {
     </TouchableOpacity>
   )}
 
-  <TouchableOpacity
-    style={[styles.footerTextBtn, printing && { opacity: 0.6 }]}
-    onPress={handlePrint}
-    disabled={printing}
-  >
-    {printing ? (
-      <ActivityIndicator size="small" color={colors.primary} />
-    ) : (
-      <Text style={styles.footerTextBtnLabel}>Print</Text>
-    )}
-  </TouchableOpacity>
+<TouchableOpacity
+  style={[styles.footerTextBtn, printing && { opacity: 0.6 }]}
+  onPress={handlePrint}
+  disabled={printing}
+>
+  <Text style={styles.footerTextBtnLabel}>Print</Text>
+</TouchableOpacity>
 
  
 
@@ -1874,6 +1913,7 @@ export default function OrdersScreen({
 }) {  // ── Order list date filter (null = show all dates) ─────────────────
   // Completely independent from the Daily Sales Summary date below.
 const [listDate, setListDate] = useState(null);
+  const { company } = useAuth(); // add this
 
   // ── Daily Sales Summary date (independent of the order list) ───────
   const [summaryDate, setSummaryDate] = useState(() => new Date());
@@ -2155,27 +2195,51 @@ return [...orderRecords, ...returnRecords].sort(
 
   // Apply the same date and search filters to invoices AND returns.
   const filteredRecords = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const selectedDateKey = listDate ? dateKey(listDate) : "";
 
+    // Returns don't carry type/desc, so borrow them from sold items
+    const infoByProduct = {};
+    orders.forEach((order) => {
+      (order.items || []).forEach((it) => {
+        if (!it.product_id) return;
+        const key = String(it.product_id);
+        infoByProduct[key] = `${infoByProduct[key] || ""} ${it.type || ""} ${it.description || ""}`;
+      });
+    });
+
     return combinedRecords.filter((record) => {
-      if (
-        selectedDateKey &&
-        dateKey(record.date) !== selectedDateKey
-      ) {
+      if (selectedDateKey && dateKey(record.date) !== selectedDateKey) {
         return false;
       }
 
-      if (!q) return true;
+      if (!words.length) return true;
 
-      return (
-        (record.invoiceNo || "").toLowerCase().includes(q) ||
-        (record.returnNo || "").toLowerCase().includes(q) ||
-        (record.customer || "").toLowerCase().includes(q) ||
-        (record.companyName || "").toLowerCase().includes(q)
+      const lines = record.type === "return" ? record.details : record.items;
+
+      const itemText = (lines || []).map((it) =>
+        [
+          it.name,
+          it.product_name,
+          it.type,
+          it.description,
+          record.type === "return" ? infoByProduct[String(it.product_id)] : "",
+        ].join(" ")
       );
+
+      const text = [
+        record.invoiceNo,
+        record.returnNo,
+        record.customer,
+        record.companyName,
+        ...itemText,
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      return words.every((word) => text.includes(word));
     });
-  }, [combinedRecords, search, listDate]);
+  }, [combinedRecords, orders, search, listDate]);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
@@ -2374,6 +2438,7 @@ const activeOrder = useMemo(() => {
                 items: dailySummaryItems,
                 totalItems: dailySummaryTotals.totalItems,
                 totalSales: dailySummaryTotals.totalSales,
+                receipt_size: company?.receipt_size || "58mm",
               });
 
               console.log("DAILY SUMMARY PRINT RESULT:", result);

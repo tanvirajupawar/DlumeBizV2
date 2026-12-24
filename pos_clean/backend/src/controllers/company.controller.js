@@ -151,6 +151,8 @@ logo,
       payment_mode,
       receipt_size,
       barcode_label_size,
+      show_size,
+      show_bags_units,
     } = req.body;
 
     const company = await Company.findById(req.user.company_id);
@@ -257,6 +259,18 @@ if (upi !== undefined) {
 
     if (barcode_label_size !== undefined) {
       company.barcode_label_size = barcode_label_size;
+    }
+
+    // =========================
+    // ITEM FIELD VISIBILITY
+    // =========================
+
+    if (typeof show_size === "boolean") {
+      company.show_size = show_size;
+    }
+
+    if (typeof show_bags_units === "boolean") {
+      company.show_bags_units = show_bags_units;
     }
 
     await company.save();

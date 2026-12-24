@@ -10,6 +10,7 @@ export default function UnitPickerModal({
   onPick,
   onOther,
   onClose,
+  selectedUnits = 1,
 }) {
   const name = product?.product || product?.name || "Item";
 
@@ -34,11 +35,30 @@ export default function UnitPickerModal({
               <Pressable
                 key={u}
                 onPress={() => onPick(u)}
-                style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
+                style={({ pressed }) => [
+  styles.chip,
+  Number(selectedUnits) === Number(u) && styles.selectedChip,
+  pressed && styles.pressed,
+]}
                 testID={`unit-chip-${u}`}
               >
-                <Text style={styles.chipMain}>{u}</Text>
-                <Text style={styles.chipSub}>per bag</Text>
+             <Text
+  style={[
+    styles.chipMain,
+    Number(selectedUnits) === Number(u) && styles.selectedText,
+  ]}
+>
+  {u}
+</Text>
+<Text
+  style={[
+    styles.chipSub,
+    Number(selectedUnits) === Number(u) && styles.selectedText,
+  ]}
+>
+  per bag
+</Text>
+               
               </Pressable>
             ))}
 
@@ -106,4 +126,11 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.6 },
   chipMain: { fontSize: 26, fontWeight: "800", color: COLORS.textPrimary },
   chipSub: { fontSize: 13, color: COLORS.textMuted, marginTop: 2 },
+  selectedChip: {
+  backgroundColor: COLORS.blue,
+  
+},
+selectedText: {
+  color: "#FFFFFF",
+},
 });

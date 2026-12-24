@@ -350,6 +350,10 @@ export const printReceipt = async (receipt) => {
 const bluetoothReceipt = {
   ...receipt,
 
+  // Company receipt column settings
+  show_size: receipt?.show_size !== false,
+  show_bags_units: receipt?.show_bags_units !== false,
+
   items: Array.isArray(receipt?.items)
     ? receipt.items.map((item) => ({
         ...item,
@@ -375,10 +379,16 @@ const receiptJson =
   JSON.stringify(bluetoothReceipt);
 
 
-    const result =
-      await BluetoothPrinter.printReceipt(
-        receiptJson
-      );
+const is80mm = receipt?.receipt_size === "80mm";
+const method = is80mm ? "printReceipt80" : "printReceipt";
+
+if (typeof BluetoothPrinter[method] !== "function") {
+  throw new Error(`BluetoothPrinter.${method} is not available`);
+}
+
+console.log("BLUETOOTH METHOD:", method);
+
+const result = await BluetoothPrinter[method](receiptJson);
 
 
     console.log(
@@ -507,19 +517,31 @@ export const printDailySalesSummary = async (summary) => {
       };
     }
 
-    // ==================================================
-    // BLUETOOTH PRINTER
-    // ==================================================
 
-    await ensureBluetoothConnected();
+// ==================================================
+// BLUETOOTH PRINTER
+// ==================================================
 
-    const summaryJson =
-      JSON.stringify(normalizedSummary);
+await ensureBluetoothConnected();
 
-    const result =
-      await BluetoothPrinter.printDailySalesSummary(
-        summaryJson
-      );
+const summaryJson = JSON.stringify(normalizedSummary);
+
+const is80mm = summary?.receipt_size === "80mm";
+
+const method = is80mm
+  ? "printDailySalesSummary80"
+  : "printDailySalesSummary";
+
+if (typeof BluetoothPrinter[method] !== "function") {
+  throw new Error(
+    `BluetoothPrinter.${method} is not available`
+  );
+}
+
+console.log("DAILY SALES SUMMARY BLUETOOTH METHOD:", method);
+
+const result = await BluetoothPrinter[method](summaryJson);
+
 
     console.log(
       "BLUETOOTH DAILY SUMMARY RESULT:",
@@ -554,7 +576,10 @@ export const printDailySalesSummary = async (summary) => {
 // CUSTOMER ACCOUNT / LEDGER
 // ======================================================
 
-export const printCustomerLedger = async (ledger) => {
+export const printCustomerLedger = async (
+  ledger,
+  receiptSize = ledger?.receipt_size || "58mm"
+) => {
   try {
     console.log(
       "========== PRINT CUSTOMER LEDGER =========="
@@ -604,11 +629,13 @@ kind: String(row?.kind || ""),
 
       lines:
         row?.kind === "invoice" && Array.isArray(row?.lines)
-          ? row.lines.map((line) => ({
-              qty: Number(line?.qty || 0),
-              rate: Number(line?.rate || 0),
-              amount: Number(line?.amount || 0),
-            }))
+        ? row.lines.map((line) => ({
+    name: String(line?.name || "Item").trim(),
+    type: String(line?.type || "").trim(),
+    qty: Number(line?.qty || 0),
+    rate: Number(line?.rate || 0),
+    amount: Number(line?.amount || 0),
+  }))
           : [],
     })),
 
@@ -685,10 +712,14 @@ kind: String(row?.kind || ""),
     const ledgerJson =
       JSON.stringify(normalizedLedger);
 
-    const result =
-      await BluetoothPrinter.printCustomerLedger(
-        ledgerJson
-      );
+  const paperWidth = receiptSize === "80mm" ? 80 : 58;
+
+console.log("BLUETOOTH LEDGER PAPER WIDTH:", paperWidth);
+
+const result = await BluetoothPrinter.printCustomerLedger(
+  ledgerJson,
+  paperWidth
+);
 
     console.log(
       "BLUETOOTH CUSTOMER LEDGER RESULT:",
@@ -753,29 +784,45 @@ export const printDailyPaymentSummary = async (summary) => {
       };
     }
 
-    // ==================================================
-    // BLUETOOTH
-    // ==================================================
+// ==================================================
+// BLUETOOTH
+// ==================================================
 
-    await ensureBluetoothConnected();
+await ensureBluetoothConnected();
 
-    const summaryJson = JSON.stringify(summary);
+const summaryJson = JSON.stringify(summary);
 
-    const result =
-      await BluetoothPrinter.printDailyPaymentSummary(
-        summaryJson
-      );
+const is80mm = summary?.receipt_size === "80mm";
 
-    console.log(
-      "BLUETOOTH DAILY PAYMENT SUMMARY RESULT:",
-      result
-    );
+const method = is80mm
+  ? "printDailyPaymentSummary80"
+  : "printDailyPaymentSummary";
 
-    return {
-      success: true,
-      printer: "bluetooth",
-      result,
-    };
+if (typeof BluetoothPrinter[method] !== "function") {
+  throw new Error(
+    `BluetoothPrinter.${method} is not available`
+  );
+}
+
+console.log(
+  "DAILY PAYMENT SUMMARY BLUETOOTH METHOD:",
+  method
+);
+
+const result = await BluetoothPrinter[method](summaryJson);
+
+console.log(
+  "BLUETOOTH DAILY PAYMENT SUMMARY RESULT:",
+  result
+);
+
+return {
+  success: true,
+  printer: "bluetooth",
+  result,
+};
+
+
 
   } catch (error) {
     console.log(

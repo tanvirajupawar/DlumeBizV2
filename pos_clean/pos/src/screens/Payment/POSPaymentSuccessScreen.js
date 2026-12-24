@@ -105,7 +105,7 @@ const {
 
     setPrintState("printing");
     try {
-      const outcome = await printReceipt(receipt);
+     const outcome = await printReceipt(finalReceipt);
       if (outcome?.success) {
         setPrintState("done");
       } else {
@@ -179,7 +179,7 @@ const handleShareReceipt = async () => {
 
     console.log("STEP 3 - BUILD HTML");
 
-    const html = buildReceiptHtml(receipt, printerType);
+    const html = buildReceiptHtml(finalReceipt, printerType);
 
     console.log("HTML LENGTH:", html?.length);
 
@@ -369,6 +369,27 @@ const savedOrderAmount = Number(
   saleCompleted?.totalAmount ||
   0
 );
+
+const modeLabel = isCreditSave
+  ? "Credit"
+  : PAYMENT_LABELS[String(paymentMethod || "").toLowerCase()] ||
+    paymentMethod ||
+    receipt?.paymentMode;
+
+const customerLabel = String(
+  receipt?.customerName || receipt?.customer?.name || ""
+).trim();
+
+const isWalkIn = !customerLabel || /^walk[\s-]?in/i.test(customerLabel);
+
+const finalReceipt = receipt && { ...receipt, paymentMode: modeLabel };
+
+if (finalReceipt && isWalkIn) {
+  delete finalReceipt.previousOutstanding;
+  delete finalReceipt.previous_outstanding;
+  delete finalReceipt.prevOutstanding;
+  delete finalReceipt.prev_outstanding;
+}
 
   return (
     <SafeAreaView style={styles.container}>

@@ -13,6 +13,7 @@ import {
   Platform,
 } from "react-native";
 import { COLORS, SPACING, RADIUS } from "./Colors";
+import { useAuth } from "../context/AuthContext";
 
 /**
  * Full-screen modal matching Zoho's "Manage Cart Item":
@@ -45,6 +46,8 @@ export default function ManageCartItemModal({
   onApply,
   isCalculatorMode = false,
 }) {
+  const { company } = useAuth();
+const showBags = company?.show_bags_units !== false;
 const [bags, setBags] = useState("0");
 const [units, setUnits] = useState("0");
 const [qty, setQty] = useState("1");
@@ -52,12 +55,18 @@ const [price, setPrice] = useState("0");
 const [description, setDescription] = useState("");
 useEffect(() => {
   if (!visible || !item) return;
-setBags(String(item.bags ?? 0));
-setUnits(String(item.units_per_bag ?? 0));
-setQty(String(item.qty ?? 1));
-setPrice(String(item.price ?? 0));
-setDescription(item.description ?? item.note ?? "");
-}, [visible, item?.id]);
+  setBags(String(item.bags ?? 0));
+  setUnits(
+    String(
+      showBags
+        ? item.units_per_bag ?? 0
+        : Number(item.qty) || Number(item.units_per_bag) || 1
+    )
+  );
+  setQty(String(item.qty ?? 1));
+  setPrice(String(item.price ?? 0));
+  setDescription(item.description ?? item.note ?? "");
+}, [visible, item?.id, showBags]);
 
   if (!item) return null;
 
@@ -80,13 +89,13 @@ const handleApply = () => {
     return;
   }
 
-  const updatedBags = parseFloat(bags) || 0;
-  const updatedUnits = parseFloat(units) || 0;
+const updatedBags = showBags ? parseFloat(bags) || 0 : 0;
+const updatedUnits = parseFloat(units) || 0;
 
   onApply?.({
     bags: updatedBags,
     units: updatedUnits,
-    qty: updatedBags * updatedUnits,
+   qty: showBags ? updatedBags * updatedUnits : updatedUnits,
     price: parseFloat(price) || 0,
     description,
   });
@@ -163,7 +172,10 @@ const handleApply = () => {
   </View>
 ) : (
   <View style={styles.bagsUnitsRow}>
+
+  
     {/* BAGS */}
+      {showBags && (
     <View style={styles.bagUnitColumn}>
       <Text style={styles.label}>Bags</Text>
       <View style={styles.counterRow}>
@@ -191,6 +203,7 @@ const handleApply = () => {
         </Pressable>
       </View>
     </View>
+    )}
 
     {/* UNITS */}
     <View style={styles.bagUnitColumn}>

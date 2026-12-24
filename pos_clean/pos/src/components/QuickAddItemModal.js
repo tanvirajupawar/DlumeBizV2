@@ -1,4 +1,3 @@
-
 import React, { useEffect, useRef, useState } from "react";
 import {
   View,
@@ -7,13 +6,13 @@ import {
   TouchableOpacity,
   Modal,
   Animated,
+  Easing,
   Keyboard,
-  Platform,
   ActivityIndicator,
   useWindowDimensions,
   StyleSheet,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 
 export default function QuickAddItemModal({
@@ -21,135 +20,110 @@ export default function QuickAddItemModal({
   saving,
   onClose,
   onSave,
-  topOffset = 72,
+  topOffset = 64, // height of the blue navbar
 }) {
   const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
 
   const [mounted, setMounted] = useState(visible);
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
 
+  const nameRef = useRef(null);
   const priceRef = useRef(null);
-  const translateY = useRef(new Animated.Value(height)).current;
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const shownRef = useRef(false);
+  const progress = useRef(new Animated.Value(0)).current; // 0 = hidden, 1 = open
 
   const amount = Number(price);
-const canAdd =
-  !!name.trim() &&
-  !!price.trim() &&
-  Number.isFinite(amount) &&
-  amount > 0;
+  const canAdd = !!name.trim() && Number.isFinite(amount) && amount > 0;
+
+  const slideIn = () => {
+    shownRef.current = true;
+    Animated.timing(progress, {
+      toValue: 1,
+      duration: 340,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      // Open the keyboard after the glide, so the two don't fight
+      if (finished) nameRef.current?.focus();
+    });
+  };
 
   useEffect(() => {
-if (visible) {
-  setName("");
-  setPrice("");
-  setMounted(true);
-
-      translateY.setValue(height);
-
-      Animated.parallel([
-        Animated.timing(backdropOpacity, {
-          toValue: 1,
-          duration: 250,
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: 0,
-          duration: 280,
-          useNativeDriver: true,
-        }),
-      ]).start();
+    if (visible) {
+      setName("");
+      setPrice("");
+      if (shownRef.current) slideIn(); // reopened while still closing
+      else setMounted(true); // onShow starts the glide
     } else if (mounted) {
       Keyboard.dismiss();
-
-      Animated.parallel([
-        Animated.timing(backdropOpacity, {
-          toValue: 0,
-          duration: 200,
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: height,
-          duration: 220,
-          useNativeDriver: true,
-        }),
-      ]).start(() => setMounted(false));
+      Animated.timing(progress, {
+        toValue: 0,
+        duration: 240,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (!finished) return;
+        shownRef.current = false;
+        setMounted(false);
+      });
     }
   }, [visible]);
 
-const handleAdd = () => {
-  if (saving || !canAdd) return;
+  const handleAdd = () => {
+    if (saving || !canAdd) return;
+    onSave?.({
+      product: name.trim(),
+      mrp: amount,
+      opening_stock: 10,
+      stock: 10,
+    });
+  };
 
-  onSave?.({
-    product: name.trim(),
-    mrp: amount,
-    opening_stock: 10,
-    stock: 10,
+  const close = saving ? undefined : onClose;
+  const top = insets.top + topOffset;
+  const translateY = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [height - top, 0],
   });
-};
 
   return (
-  <Modal
-  visible={mounted}
-  transparent
-  animationType="none"
-  onRequestClose={saving ? undefined : onClose}
->
-     <SafeAreaView style={styles.root}>
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            styles.backdrop,
-            { opacity: backdropOpacity },
-          ]}
-        >
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={saving ? undefined : onClose}
-          />
-        </Animated.View>
+    <Modal
+      visible={mounted}
+      transparent
+      statusBarTranslucent
+      animationType="none"
+      onShow={slideIn}
+      onRequestClose={close}
+    >
+      {/* The navbar stays visible above the sheet */}
+      <TouchableOpacity style={{ height: top }} activeOpacity={1} onPress={close} />
 
+      <View style={styles.area}>
         <Animated.View
-          style={[
-            styles.sheet,
-            { transform: [{ translateY }] },
-          ]}
-        >
+          style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: progress }]}
+        />
+
+        <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
           <View style={styles.header}>
-            <TouchableOpacity
-              onPress={onClose}
-              disabled={saving}
-              style={styles.headerBtn}
-            >
-              <MaterialCommunityIcons
-                name="close"
-                size={22}
-                color="#0F172A"
-              />
+            <TouchableOpacity onPress={close} style={styles.headerBtn}>
+              <MaterialCommunityIcons name="close" size={22} color="#0F172A" />
             </TouchableOpacity>
-
-            <View style={styles.headerTextBlock}>
-              <Text style={styles.headerTitle}>Add Item</Text>
-            </View>
+            <Text style={styles.headerTitle}>Add Item</Text>
+            <View style={styles.headerBtn} />
           </View>
 
-          <View style={styles.fieldsRow}>
+          <View style={styles.fields}>
             <View style={styles.inputBox}>
-              <MaterialCommunityIcons
-                name="tag-outline"
-                size={18}
-                color="#94A3B8"
-              />
-
+              <MaterialCommunityIcons name="tag-outline" size={18} color="#94A3B8" />
               <TextInput
+                ref={nameRef}
                 style={styles.input}
                 value={name}
                 onChangeText={setName}
                 placeholder="Item name"
                 placeholderTextColor="#94A3B8"
-                autoFocus
                 returnKeyType="next"
                 blurOnSubmit={false}
                 onSubmitEditing={() => priceRef.current?.focus()}
@@ -157,12 +131,7 @@ const handleAdd = () => {
             </View>
 
             <View style={styles.inputBox}>
-              <MaterialCommunityIcons
-                name="currency-inr"
-                size={18}
-                color="#94A3B8"
-              />
-
+              <MaterialCommunityIcons name="currency-inr" size={18} color="#94A3B8" />
               <TextInput
                 ref={priceRef}
                 style={styles.input}
@@ -178,21 +147,13 @@ const handleAdd = () => {
           </View>
 
           <View style={styles.footer}>
-            <TouchableOpacity
-              onPress={onClose}
-              disabled={saving}
-              style={styles.cancelBtn}
-            >
+            <TouchableOpacity onPress={close} disabled={saving} style={styles.cancelBtn}>
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
-
             <TouchableOpacity
-              style={[
-                styles.addBtn,
-                (!canAdd || saving) && styles.addBtnDisabled,
-              ]}
               onPress={handleAdd}
               disabled={!canAdd || saving}
+              style={[styles.addBtn, (!canAdd || saving) && styles.addBtnDisabled]}
             >
               {saving ? (
                 <ActivityIndicator color="#FFFFFF" />
@@ -202,115 +163,80 @@ const handleAdd = () => {
             </TouchableOpacity>
           </View>
         </Animated.View>
-   </SafeAreaView>
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-root: {
-  flex: 1,
-  backgroundColor: "#FFFFFF",
-},
-  backdrop: {
-    backgroundColor: "rgba(15, 23, 42, 0.55)",
+  area: { flex: 1, overflow: "hidden" },
+  backdrop: { backgroundColor: "rgba(15, 23, 42, 0.35)" },
+  sheet: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
   },
-sheet: {
-  flex: 1,
-  width: "100%",
-  height: "100%",
-  backgroundColor: "#FFFFFF",
-  borderRadius: 0,
-  overflow: "hidden",
-},
   header: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: "#F1F5F9",
-    gap: 8,
   },
-  headerBtn: {
-    width: 32,
-    height: 32,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerTextBlock: {
-    flex: 1,
-    alignItems: "center",
-  },
+  headerBtn: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
   headerTitle: {
+    flex: 1,
+    textAlign: "center",
     fontSize: 16,
     fontWeight: "700",
     color: "#0F172A",
   },
-  fieldsRow: {
-    flexDirection: "column",
-    gap: 12,
+  fields: {
     width: "100%",
     maxWidth: 560,
     alignSelf: "center",
     paddingHorizontal: 16,
     marginTop: 20,
-    marginBottom: 8,
+    gap: 12,
   },
   inputBox: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#F8FAFC",
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    paddingHorizontal: 14,
     height: 52,
     gap: 10,
+    paddingHorizontal: 14,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 10,
   },
-  input: {
-    flex: 1,
-    fontSize: 16,
-    color: "#0F172A",
-    padding: 0,
-  },
+  input: { flex: 1, fontSize: 16, color: "#0F172A", padding: 0 },
   footer: {
     flexDirection: "row",
-    alignItems: "center",
     justifyContent: "center",
     gap: 12,
     paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderTopWidth: 1,
-    borderTopColor: "#F1F5F9",
+    paddingVertical: 16,
   },
   cancelBtn: {
-    paddingVertical: 12,
-    paddingHorizontal: 28,
     minWidth: 96,
     alignItems: "center",
+    paddingVertical: 12,
+    paddingHorizontal: 28,
     backgroundColor: "#F1F5F9",
     borderRadius: 10,
   },
-  cancelText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#64748B",
-  },
+  cancelText: { fontSize: 14, fontWeight: "600", color: "#64748B" },
   addBtn: {
+    minWidth: 96,
+    alignItems: "center",
     paddingVertical: 12,
     paddingHorizontal: 28,
     backgroundColor: "#2563EB",
     borderRadius: 10,
-    minWidth: 96,
-    alignItems: "center",
   },
-  addBtnDisabled: {
-    backgroundColor: "#CBD5E1",
-  },
-  addBtnText: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: "#FFFFFF",
-  },
+  addBtnDisabled: { backgroundColor: "#CBD5E1" },
+  addBtnText: { fontSize: 14, fontWeight: "700", color: "#FFFFFF" },
 });

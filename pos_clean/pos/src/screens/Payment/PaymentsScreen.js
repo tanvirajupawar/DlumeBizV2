@@ -14,6 +14,7 @@ import {
   Animated,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useAuth } from "../../context/AuthContext";
 
 import API from "../../api/axios";
 import { MaterialCommunityIcons, Feather } from "@expo/vector-icons";
@@ -314,6 +315,7 @@ function MethodDropdown({ value, totals, onChange }) {
 // handleSelectPayment) and a stable per-row identity, a row only
 // re-renders when its own `payment` or `isActive` prop actually changes.
 const PaymentListRow = React.memo(function PaymentListRow({ payment, isActive, onPress }) {
+  
   const meta = METHOD_META[payment.method];
   return (
     <TouchableOpacity
@@ -432,6 +434,9 @@ const CACHE_KEYS = {
 const SUMMARY_PANEL_WIDTH = 380;
 
 export default function PaymentsScreen({ onMenuPress = () => {} }) {
+
+  const { user } = useAuth();
+const company = user?.company;
   // ── Payment list date filter (null = show all dates) ───────────────
   // Completely independent from the Daily Payment Summary date below.
 const [listDate, setListDate] = useState(null);
@@ -917,6 +922,7 @@ const result = await printDailyPaymentSummary({
   card: dailySummaryTotals.card.total,
   other: dailySummaryTotals.other.total,
   totalReceived: dailySummaryTotals.all.total,
+  receipt_size: company?.receipt_size || "58mm",
 });
 
     console.log(

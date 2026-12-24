@@ -112,7 +112,12 @@ const ALL_ITEMS_CATEGORY = { _id: "all", category: "All Items" };
 
 
 export default function POSScreen() {
-  const { logout, user } = useAuth();
+  const { logout, user, company: authCompany } = useAuth();
+
+  // Same company settings the Orders screen uses
+  const company = authCompany || user?.company;
+  const showSize = company?.show_size !== false;
+  const showBU = company?.show_bags_units !== false;
 
 const companyId =
   user?.company?._id ||
@@ -1256,19 +1261,21 @@ const invoiceRows = filteredInvoices.map((invoice) => {
     note: discount > 0 ? `Discount: ₹${discount.toLocaleString("en-IN")}` : "",
     amount: getInvoicePayableAmount(invoice),
 
-    lines: Array.isArray(invoice.items)
-      ? invoice.items.map((item) => ({
-          qty: Number(item?.qty ?? item?.quantity ?? 0),
-          rate: Number(
-            item?.rate ??
-            item?.price ??
-            item?.selling_price ??
-            item?.unit_price ??
-            0
-          ),
-          amount: Number(item?.amount ?? 0),
-        }))
-      : [],
+lines: Array.isArray(invoice.items)
+  ? invoice.items.map((item) => ({
+      name: item?.product_name || item?.name || "Item",
+      type: item?.type || "",
+      qty: Number(item?.qty ?? item?.quantity ?? 0),
+      rate: Number(
+        item?.rate ??
+        item?.price ??
+        item?.selling_price ??
+        item?.unit_price ??
+        0
+      ),
+      amount: Number(item?.amount ?? 0),
+    }))
+  : [],
 
     sortDate: getDate(invoice).getTime(),
   };
@@ -1409,27 +1416,25 @@ const openingBalance = broughtForwardTransactions.reduce(
       customer?.outstanding ??
         customer?.remaining_outstanding ??
         0
-    );
+    );console.log("🧾 COMPANY POS SETTINGS:", company);
 
-    const printPayload = {
-      customer: {
-        name: customerName,
-        company: customer?.company_name || "",
-        phone: customer?.contact_no_1 || "",
-      },
+const printPayload = {
+  customer: {
+    name: customerName,
+    company: customer?.company_name || "",
+    phone: customer?.contact_no_1 || "",
+  },
 
-      period: periodLabel,
+  period: periodLabel,
 
-      openingBalance,
+  receipt_size: company?.receipt_size || "58mm",
 
-      rows,
-
-      totalInvoiced,
-
-      totalReceived,
-
-      outstanding,
-    };
+  openingBalance,
+  rows,
+  totalInvoiced,
+  totalReceived,
+  outstanding,
+};
 
     console.log("🖨️ CUSTOMER LEDGER PAYLOAD:");
     console.log(
@@ -1797,6 +1802,7 @@ const handleProductPress = (product, qtyToAdd = 1) => {
           ? {
               ...item,
               qty: (Number(item.qty) || 0) + qtyToAdd,
+              ...(!showBU && { bags: null, units_per_bag: null }),
             }
           : item
       );
@@ -1886,6 +1892,20 @@ const addQuickItem = (product, { bags = 1, units, price }) => {
   : "NEW PRODUCT"
 );
 
+    // Bags hidden: plain quantity only, no bags / units-per-bag
+    if (!showBU) {
+      const addedQty = addedBags * selectedUnits;
+      const line = { price: finalPrice, bags: null, units_per_bag: null };
+
+      return existing
+        ? prev.map((item) =>
+            String(item._id || item.id) === String(productId)
+              ? { ...item, ...line, qty: (Number(item.qty) || 0) + addedQty }
+              : item
+          )
+        : [...prev, { ...product, ...line, qty: addedQty }];
+    }
+
     if (existing) {
       // Recover the previous bag count if it was lost.
       const previousUnit =
@@ -1927,7 +1947,7 @@ const addQuickItem = (product, { bags = 1, units, price }) => {
     ];
   });
 
-  if (unitsStorageKey) {
+  if (showBU && unitsStorageKey) {
     const next = {
       ...unitsMap,
       [productId]: selectedUnits,
@@ -1951,14 +1971,9 @@ const handleQuickAdd = (entry) => {
 const handleProductTap = (product) => {
   const productId = product._id || product.id;
   const price = getListPrice(product);
-
-  // Use the last selected unit, otherwise use the default unit.
-  const savedUnits = unitsMap[productId];
-
-  const units =
-    Number(savedUnits) > 0
-      ? Number(savedUnits)
-      : getDefaultUnit(getUnitOptions(product));
+// Default plain tap to 1 unit.
+// Use saved quantity preference; default to 1.
+const units = showBU ? Number(unitsMap[productId]) || 1 : 1;
 
   if (price > 0) {
     addQuickItem(product, {
@@ -1972,7 +1987,9 @@ const handleProductTap = (product) => {
 };
 
 // HOLD: chips in the middle of the screen
-const handleProductLongPress = (product) => setPickerProduct(product);
+const handleProductLongPress = (product) => {
+  if (showBU) setPickerProduct(product);
+};
 
 const handlePickUnit = (units) => {
   const product = pickerProduct;
@@ -2008,8 +2025,8 @@ const handleUpdateCartItem = (itemId, updates) => {
       return {
         ...item,
         qty: updates.qty,
-        bags: updates.bags,
-        units_per_bag: updates.units,
+        bags: showBU ? updates.bags : null,
+        units_per_bag: showBU ? updates.units : null,
         price: updates.price,
         description: updates.description,
       };
@@ -2032,11 +2049,12 @@ const handleIncrement = (item) => {
   updateCart((prev) =>
     prev.map((i) => {
       if ((i._id || i.id) !== itemId) return i;
-      const step = Number(i.units_per_bag) > 0 ? Number(i.units_per_bag) : 1;
+      const step = showBU && Number(i.units_per_bag) > 0 ? Number(i.units_per_bag) : 1;
       return {
         ...i,
         qty: (Number(i.qty) || 0) + step,
-        bags: i.bags != null ? i.bags + 1 : i.bags,
+        bags: showBU && i.bags != null ? i.bags + 1 : null,
+        units_per_bag: showBU ? i.units_per_bag : null,
       };
     })
   );
@@ -2049,11 +2067,12 @@ const handleDecrement = (item) => {
     prev
       .map((i) => {
         if ((i._id || i.id) !== itemId) return i;
-        const step = Number(i.units_per_bag) > 0 ? Number(i.units_per_bag) : 1;
+        const step = showBU && Number(i.units_per_bag) > 0 ? Number(i.units_per_bag) : 1;
         return {
           ...i,
           qty: (Number(i.qty) || 0) - step,
-          bags: i.bags != null ? i.bags - 1 : i.bags,
+          bags: showBU && i.bags != null ? i.bags - 1 : null,
+          units_per_bag: showBU ? i.units_per_bag : null,
         };
       })
       .filter((i) => (Number(i.qty) || 0) > 0)
@@ -2165,7 +2184,7 @@ useEffect(() => {
     console.log("Removing scanner listener");
     subscription.remove();
   };
-}, [products]);
+}, [products, showBU]);
 
 const handleUpdateInvoice = async (confirmRefund = false) => {
   if (!isEditMode) return;
@@ -2500,6 +2519,8 @@ transportationDetails={transportationDetails}
     <CalculatorPane onAddToCart={handleAddCalculatorItem} />
   ) : (
 <OrderPane
+  showSize={showSize}
+  showBU={showBU}
   categories={categories}
   activeCategory={activeCategory}
   onSelectCategory={setActiveCategory}
@@ -2513,6 +2534,8 @@ onAddItem={handleAddProductFromPOS}
 
                 <View style={styles.rightPane}>
                   <CartPanel
+  showSize={showSize}
+  showBU={showBU}
                    cartItems={activeCartItems}
                     onClearCart={handleClearCart}
                     onIncrement={handleIncrement}
@@ -2814,10 +2837,11 @@ onSearchChange={setCatalogSearchText}
       />
     ) : selectedCustomerAccount ? (
      
+     
 <CustomerAccountScreen
   key={`${selectedCustomerAccount._id || selectedCustomerAccount.id}-${accountRefreshKey}`}
   customer={selectedCustomerAccount}
-  company={user?.company || user?.company_id || null}
+  company={company}
   onBack={() => setSelectedCustomerAccount(null)}
   onMenuPress={() => setSidebarCollapsed(false)}
   onEditPress={handleOpenEditCustomer}
@@ -2890,6 +2914,8 @@ onSearchChange={setCatalogSearchText}
       </View>
 
 <HeldCartsSheet
+  showSize={showSize}
+  showBU={showBU}
   visible={heldCartsSheetVisible}
   heldCarts={heldCarts}
   onRestore={handleRestoreCart}
@@ -2939,6 +2965,8 @@ setEditingCategory(null);
 />
 
 <ManageCartItemModal
+  showSize={showSize}
+  showBU={showBU}
   visible={!!managedItem}
   item={managedItem}
   isCalculatorMode={isCalculatorMode}
@@ -2958,6 +2986,11 @@ setEditingCategory(null);
   visible={!!pickerProduct}
   product={pickerProduct}
   options={pickerProduct ? getUnitOptions(pickerProduct) : []}
+  selectedUnits={
+    pickerProduct
+      ? Number(unitsMap[pickerProduct._id || pickerProduct.id]) || 1
+      : 1
+  }
   onPick={handlePickUnit}
   onOther={handlePickOther}
   onClose={() => setPickerProduct(null)}
@@ -2967,27 +3000,52 @@ setEditingCategory(null);
   visible={quickAddModalVisible}
   saving={quickAddSaving}
   onClose={() => {
-    if (!quickAddSaving) {
-      setQuickAddModalVisible(false);
-    }
+    if (!quickAddSaving) setQuickAddModalVisible(false);
   }}
   onSave={async (formData) => {
     try {
       setQuickAddSaving(true);
 
-      await createProduct(formData);
+      // 1. Save to the backend
+      const res = await createProduct(formData);
+      const saved = res?.data?.data || res?.data || res || {};
+      const id = saved._id || saved.id;
 
-      await loadProducts({ silent: true });
+      if (id) {
+        const newProduct = {
+          ...saved,
+          _id: id,
+          product: saved.product || formData.product,
+          mrp: Number(saved.mrp ?? formData.mrp),
+        };
 
+        // 2. Show it in the product list immediately
+        setProducts((prev) => {
+          const updated = [
+            newProduct,
+            ...prev.filter((p) => String(p._id || p.id) !== String(id)),
+          ];
+          setCached(CACHE_KEYS.products, updated);
+          return updated;
+        });
+        setActiveCategory("all");
+        setSearchText("");
+
+        // 3. Add 1 unit to the cart (or the return cart)
+        addQuickItem(newProduct, {
+          bags: 1,
+          units: 1,
+          price: formData.mrp,
+        });
+      } else {
+        Alert.alert("Item saved", "Tap it in the list to add it to the cart.");
+      }
+
+      // 4. Close at once, then refresh in the background
       setQuickAddModalVisible(false);
-
-      Alert.alert("Success", "Item added successfully.");
+      loadProducts({ silent: true });
     } catch (error) {
-      console.log(
-        "QUICK ADD PRODUCT ERROR:",
-        error.response?.data || error.message
-      );
-
+      console.log("QUICK ADD PRODUCT ERROR:", error.response?.data || error.message);
       Alert.alert(
         "Unable to Add Item",
         error.response?.data?.message ||
@@ -2999,7 +3057,6 @@ setEditingCategory(null);
     }
   }}
 />
-
 
 {showDatePicker && (
 <DateTimePicker

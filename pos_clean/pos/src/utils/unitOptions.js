@@ -3,7 +3,7 @@
 // If your product object uses different field names, change ONLY this file.
 // (Pricing is handled separately for now: the product's list price, as before.)
 
-export const DEFAULT_UNITS = 120; // used on a plain tap
+export const DEFAULT_UNITS = 1;
 export const FALLBACK_UNIT_SIZES = [1,5, 60,100,120,150,200]; // used if the product has none
 
 const toNum = (v) => {
@@ -45,5 +45,4 @@ export function getUnitOptions(product) {
   return [...new Set(sizes.length ? sizes : FALLBACK_UNIT_SIZES)];
 }
 
-export const getDefaultUnit = (sizes) =>
-  sizes.includes(DEFAULT_UNITS) ? DEFAULT_UNITS : sizes[0];
+export const getDefaultUnit = (sizes) => 1;

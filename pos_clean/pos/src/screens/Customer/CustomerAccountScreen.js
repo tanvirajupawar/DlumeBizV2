@@ -146,6 +146,15 @@ export default function CustomerAccountScreen({
   onPrintSummary,
 }) {
   const customerId = initialCustomer?._id || initialCustomer?.id;
+  const showSize = company?.show_size !== false;
+const showBagsUnits = company?.show_bags_units !== false;
+
+console.log("CUSTOMER ACCOUNT COMPANY SETTINGS:", {
+  show_size: company?.show_size,
+  show_bags_units: company?.show_bags_units,
+  showSize,
+  showBagsUnits,
+});
 
   const [customer, setCustomer] = useState(initialCustomer || null);
 
@@ -835,6 +844,9 @@ const companyInfo =
     ? company
     : {};
 
+    const showSize = companyInfo.show_size !== false;
+const showBagsUnits = companyInfo.show_bags_units !== false;
+
 const companyName =
   companyInfo.name ||
   companyInfo.company_name ||
@@ -1051,13 +1063,14 @@ const bagsUnits =
                   d.amount ?? Number(qty === "—" ? 0 : qty) * rate
                 );
 
+
 return `
   <tr class="product">
     <td></td>
     <td></td>
     <td class="product-name">• ${esc(productName)}</td>
-    <td class="center">${esc(size)}</td>
-    <td class="center">${esc(bagsUnits)}</td>
+    ${showSize ? `<td class="center">${esc(size)}</td>` : ""}
+    ${showBagsUnits ? `<td class="center">${esc(bagsUnits)}</td>` : ""}
     <td class="center">${esc(qty)}</td>
     <td class="num">${money(rate)}</td>
     <td class="num">${money(itemAmount)}</td>
@@ -1076,18 +1089,19 @@ return `
         const showInvoiceAmount =
           !opening && !isCredit && productRows.length === 0;
 
-   return `
+
+return `
   <tr class="${rowClass}">
-<td>${esc(date || "—")}</td>
-<td>${esc(refNo)}</td>
-<td class="particulars">${esc(particulars)}</td>
-<td class="center">—</td>
-<td class="center">—</td>
-<td class="center">—</td>
-<td class="num">—</td>
-<td class="num">${debit && showInvoiceAmount ? money(debit) : "—"}</td>
-<td class="num">${credit ? money(credit) : "—"}</td>
-<td class="num blue">${money(item._bal)}</td>
+    <td>${esc(date || "—")}</td>
+    <td>${esc(refNo)}</td>
+    <td class="particulars">${esc(particulars)}</td>
+    ${showSize ? `<td class="center">—</td>` : ""}
+    ${showBagsUnits ? `<td class="center">—</td>` : ""}
+    <td class="center">—</td>
+    <td class="num">—</td>
+    <td class="num">${debit && showInvoiceAmount ? money(debit) : "—"}</td>
+    <td class="num">${credit ? money(credit) : "—"}</td>
+    <td class="num blue">${money(item._bal)}</td>
   </tr>
   ${productRows}
 `;
@@ -1097,6 +1111,18 @@ return `
     const finalBalance = Number(
       rows.length ? rows[rows.length - 1]._bal : 0
     );
+    const columnWidths = [
+  "9%",
+  "10%",
+  "25%",
+  ...(showSize ? ["7%"] : []),
+  ...(showBagsUnits ? ["9%"] : []),
+  "7%",
+  "8%",
+  "10%",
+  "10%",
+  "10%",
+];
 console.log("✅ STEP 5: TABLE ROWS GENERATED");
     const html = `
       <!DOCTYPE html>
@@ -1184,17 +1210,13 @@ console.log("✅ STEP 5: TABLE ROWS GENERATED");
               text-align: left;
               white-space: normal;
             }
+${columnWidths
+  .map(
+    (width, index) =>
+      `th:nth-child(${index + 1}) { width: ${width}; }`
+  )
+  .join("\n")}
 
-th:nth-child(1) { width: 9%; }
-th:nth-child(2) { width: 10%; }
-th:nth-child(3) { width: 20%; }
-th:nth-child(4) { width: 7%; }
-th:nth-child(5) { width: 9%; }
-th:nth-child(6) { width: 7%; }
-th:nth-child(7) { width: 8%; }
-th:nth-child(8) { width: 10%; }
-th:nth-child(9) { width: 10%; }
-th:nth-child(10) { width: 10%; }
 
             .num {
               text-align: right;
@@ -1318,8 +1340,8 @@ th:nth-child(10) { width: 10%; }
   <th>Date</th>
   <th>Ref No.</th>
   <th>Item / Particulars</th>
-  <th>Size</th>
-  <th>Bags × Units</th>
+  ${showSize ? "<th>Size</th>" : ""}
+  ${showBagsUnits ? "<th>Bags × Units</th>" : ""}
   <th>Qty</th>
   <th>Rate</th>
   <th>Debit (₹)</th>
@@ -1568,17 +1590,25 @@ style={[
           <View style={styles.subHead}>
   <Text style={[styles.subHeadText, styles.sName]}>Item</Text>
 
+  {showSize && (
+    <Text style={[styles.subHeadText, styles.sSize]}>Size</Text>
+  )}
+
   {isCalculatorSale ? (
     <Text style={[styles.subHeadText, styles.sDesc]}>Description</Text>
   ) : (
-    <Text style={[styles.subHeadText, styles.sBag]}>Bags</Text>
+    showBagsUnits && (
+      <Text style={[styles.subHeadText, styles.sBag]}>Bags × Units</Text>
+    )
   )}
 
   <Text style={[styles.subHeadText, styles.sQty]}>Qty</Text>
   <Text style={[styles.subHeadText, styles.sPrice]}>Price</Text>
   <Text style={[styles.subHeadText, styles.sTotal]}>Amount</Text>
 </View>
-           {details.map((d, i) => (
+
+
+{details.map((d, i) => (
   <View key={i} style={styles.subRow}>
     <Text
       style={[styles.subText, styles.sName]}
@@ -1589,6 +1619,12 @@ style={[
         : itemName(d)}
     </Text>
 
+    {showSize && (
+      <Text style={[styles.subMuted, styles.sSize]}>
+        {d.size ?? d.product_id?.size ?? "—"}
+      </Text>
+    )}
+
     {isCalculatorSale ? (
       <Text
         style={[styles.subMuted, styles.sDesc]}
@@ -1597,11 +1633,13 @@ style={[
         {d.description || d.desc || "—"}
       </Text>
     ) : (
-      <Text style={[styles.subMuted, styles.sBag]}>
-        {Number(d.bags) > 0 && Number(d.units_per_bag) > 0
-          ? `${d.bags} × ${d.units_per_bag}`
-          : "—"}
-      </Text>
+      showBagsUnits && (
+        <Text style={[styles.subMuted, styles.sBag]}>
+          {Number(d.bags) > 0 && Number(d.units_per_bag) > 0
+            ? `${d.bags} × ${d.units_per_bag}`
+            : "—"}
+        </Text>
+      )
     )}
 
     <Text style={[styles.subMuted, styles.sQty]}>
@@ -2296,6 +2334,7 @@ receivedAmount: {
   subText: { fontSize: fs(14.5), fontWeight: "600", color: COLORS.textPrimary },
   subMuted: { fontSize: fs(14.5), color: COLORS.textSecondary },
 sName: { flex: 2.5, paddingRight: 8 },
+sSize: { flex: 1 },
 sBag: { flex: 1 },
 sDesc: { flex: 1.5, paddingHorizontal: 6 },
 sQty: { flex: 1 },

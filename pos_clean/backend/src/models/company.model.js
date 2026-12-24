@@ -225,10 +225,25 @@ upi: {
       enum: ["2x1", "3x2", "4x2"],
       default: "2x1",
     },
+
+    // =========================
+    // ITEM FIELD VISIBILITY
+    // =========================
+
+    show_size: {
+      type: Boolean,
+      default: true,
+    },
+
+    show_bags_units: {
+      type: Boolean,
+      default: true,
+    },
   },
   {
     timestamps: true,
-  }
+  },
+ 
 );
 
 // =========================

@@ -70,10 +70,16 @@ amountReceived: Number(amountPaid) || 0,
   totalAmount: totalPayable,
   totalPaid: amountPaid,
   remainingOutstanding: Math.max(0, totalPayable - amountPaid),
+receipt_size: company?.receipt_size || "58mm",
 
-  receipt_size: "58mm",
-  isGSTUser: false,
-  isIntraState: true,
+// Company receipt column settings
+show_size: company?.showSize !== false && company?.show_size !== false,
+show_bags_units:
+  company?.showBagsUnits !== false &&
+  company?.show_bags_units !== false,
+
+isGSTUser: false,
+isIntraState: true,
 
 items: cartItems.map((item) => {
   const productName = item.isCalculatorItem
@@ -144,6 +150,12 @@ return {
   console.log("Receipt UPI Enabled:", receipt.upiEnabled);
   console.log("Receipt UPI ID:", receipt.upiId);
   console.log("Receipt Payee:", receipt.upiPayeeName);
+
+  console.log("RECEIPT COLUMN SETTINGS:", {
+  show_size: receipt.show_size,
+  show_bags_units: receipt.show_bags_units,
+  receipt_size: receipt.receipt_size,
+});
 
   return receipt;
 };
