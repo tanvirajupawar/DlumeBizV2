@@ -11,6 +11,7 @@ import {
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { COLORS, SPACING, RADIUS } from './Colors';
+import { useAuth } from '../context/AuthContext';
 
 
 const EXPANDED_WIDTH = 450;
@@ -65,6 +66,11 @@ const isCalculatorMode =
   console.log("🔥 POS MODE:", user?.company?.pos_mode);
 console.log("🔥 IS CALCULATOR:", isCalculatorMode);
 
+const { company: authCompany } = useAuth();
+const company = authCompany || user?.company;
+
+
+
 const navItems = isCalculatorMode
   ? [
       {
@@ -114,8 +120,20 @@ const navItems = isCalculatorMode
         label: "Payments",
         icon: "cash-multiple",
       },
+     { key: "purchases", label: "Create Purchase", icon: "cart-arrow-down" },
+     { key: "purchaseList", label: "Purchase Orders", icon: "clipboard-list-outline" },
+
+{ key: "vendors", label: "vendors", icon: "truck-outline" },
     
     ];
+
+    const visibleItems =
+  company?.enable_purchase === true
+    ? navItems
+    : navItems.filter(
+        (i) => !["purchases", "purchaseList", "vendors"].includes(i.key)
+      );
+    
 return (
     <View
       style={styles.wrapper}
@@ -183,7 +201,7 @@ return (
             contentContainerStyle={styles.navContent}
             showsVerticalScrollIndicator={false}
           >
-          {navItems.map((item) => {
+          {visibleItems.map((item) => {
               const isActive = item.key === activeKey;
               return (
                 <TouchableOpacity

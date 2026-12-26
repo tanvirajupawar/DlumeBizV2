@@ -42,6 +42,7 @@ export default function CustomerSearchScreen({
   onClose,
   onSelectCustomer,
   onAddNew,
+  party = "Customer",      // add this
 }) {
   const searchInputRef = useRef(null);
 
@@ -73,9 +74,9 @@ useEffect(() => {
           />
         </Pressable>
 
-        <Text style={styles.headerTitle}>
-          Select Customer
-        </Text>
+  <Text style={styles.headerTitle}>
+  Select {party}
+</Text>
 
         <HeaderButton
           title="Add"
@@ -103,7 +104,7 @@ useEffect(() => {
   autoFocus
   value={searchValue}
   onChangeText={onSearchChange}
-  placeholder="Search customers"
+  placeholder={`Search ${party.toLowerCase()}s`}
   placeholderTextColor={COLORS.textMuted}
   style={styles.searchInput}
   testID="customer-search-input"

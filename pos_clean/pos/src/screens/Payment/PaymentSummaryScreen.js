@@ -10,7 +10,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
+ 
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useNavigation, useRoute } from "@react-navigation/native";
@@ -18,8 +18,11 @@ import { getCreditSummary } from "../../api/invoice";
 import { createSale, updateSale } from "../../api/sale";
 import { useAuth } from "../../context/AuthContext";
 import { buildReceipt } from "../../utils/buildReceipt";
+import { createPurchase } from "../../api/purchase";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 const MAX_CONTENT_WIDTH = 720;
+
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -58,6 +61,7 @@ const {
   transportationDetails = "",
   saleDate = null,
   editInvoiceId = null,
+  purchase = null,      
 } = route.params || {};
 
 const isEditMode = !!editInvoiceId;
@@ -77,16 +81,17 @@ const isEditMode = !!editInvoiceId;
   const [discountFocused, setDiscountFocused] = useState(false);
 
   // Discount (amount only)
-  const [discountInput, setDiscountInput] = useState(
-    discount ? String(discount) : ""
-  );
+const [discountInput, setDiscountInput] = useState("");
   const [discountCapped, setDiscountCapped] = useState(false);
 
   const discountValue = round2(
     Math.min(Number(discountInput) || 0, invoiceTotal)
   );
 
-  const discountedGrandTotal = Math.max(0, round2(invoiceTotal - discountValue));
+const discountedGrandTotal = Math.max(0, round2(invoiceTotal - discountValue));
+
+const itemDiscount = round2(discount);
+const totalDiscount = round2(itemDiscount + discountValue);
 
   const onChangeDiscount = (text) => {
     const value = sanitizeDecimal(text);
@@ -162,7 +167,7 @@ const canPay =
   amount > 0 &&
   !exceedsPayable;
   // Credit is never available for walk-in
-  const canCredit = !isWalkIn && !notReady && !savingOrder && totalPayable > 0;
+  const canCredit = !purchase && !isWalkIn && !notReady && !savingOrder && totalPayable > 0;
 
   const amountInputValue =
     customAmount !== null
@@ -180,7 +185,7 @@ const goToCheckout = () => {
     customer,
     subtotal,
     tax,
-    discount: discountValue,
+       discount: totalDiscount,
     discountedGrandTotal,
     previousOutstanding,
     totalPayable,
@@ -188,6 +193,7 @@ const goToCheckout = () => {
     transportationDetails,
     editInvoiceId,
     saleDate: saleDate || new Date().toLocaleDateString("en-CA"),
+     purchase,     
   });
   
 };
@@ -198,6 +204,32 @@ const goToCheckout = () => {
 
     try {
       setSavingOrder(true);
+
+      if (purchase) {
+  const saved = await createPurchase({
+    ...purchase,
+    discount_amount: totalDiscount,
+    amount_paid: 0,
+    payment_method: "cash",
+  });
+
+  navigation.replace("POSPaymentSuccess", {
+    openNav: "purchases",
+    saleCompleted: saved,
+    amount: 0,
+    paymentMethod: "CREDIT",
+    receipt: buildReceipt({
+      company, user, customer, cartItems, saleDate, subtotal, tax,
+      sale: { ...saved, invoice_no: saved.purchase_no, invoice_date: saved.purchase_date },
+      paymentMode: "Credit",
+      discountValue: totalDiscount,
+      invoiceAmount: discountedGrandTotal,
+      previousOutstanding, totalPayable,
+      amountPaid: 0,
+    }),
+  });
+  return;
+}
 
 
 const isCalculatorSale =
@@ -212,7 +244,7 @@ const payload = {
   invoice_date: saleDate || new Date().toISOString().slice(0, 10),
 
   subtotal: Number(subtotal) || 0,
-  discount_amount: discountValue,
+   discount_amount: totalDiscount,
   total_amount: discountedGrandTotal,
   transportation_details: transportationDetails,
 
@@ -244,7 +276,11 @@ const payload = {
       hsn: isCalculatorSale ? "" : item.hsn || "",
       gst_rate: 0,
       bags: Number(item.bags) || 0,
-      units_per_bag: Number(item.units_per_bag) || 0,
+            units_per_bag: Number(item.units_per_bag) || 0,
+      discount_type: item.discount_type || "amount",
+      discount_value: item.discount_amount > 0 ? Number(item.discount_value) || 0 : 0,
+      discount_amount: Number(item.discount_amount) || 0,
+  
     };
 
     // Product ID is included only for PRODUCT sales.
@@ -277,7 +313,7 @@ const payload = {
           paymentMode: "Credit",
           transportationDetails,
           subtotal,
-          discountValue,
+                  discountValue: totalDiscount,
           tax,
           invoiceAmount: discountedGrandTotal,
           previousOutstanding,
@@ -337,7 +373,7 @@ const payload = {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
         {renderHeader()}
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#242E43" />
@@ -348,7 +384,7 @@ const payload = {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+  <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
       {renderHeader()}
 
       <KeyboardAvoidingView
@@ -488,7 +524,10 @@ const payload = {
               style={[styles.listCard, discountFocused && styles.listCardFocused]}
             >
               <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Discount</Text>
+               <Text style={styles.detailLabel}>
+  Extra Discount
+  {itemDiscount > 0 ? ` (item discount ${fmt(itemDiscount)} already applied)` : ""}
+</Text>
 
                 <View style={styles.discountInputRow}>
                   <Text style={styles.rupeePrefix}>{"₹"}</Text>
@@ -518,18 +557,20 @@ const payload = {
 
             {/* Actions */}
             <View style={styles.actions}>
-              <TouchableOpacity
-                disabled={!canCredit}
-                onPress={confirmCredit}
-                style={[styles.creditButton, !canCredit && styles.disabled]}
-                activeOpacity={0.8}
-              >
+              {!purchase && (
+  <TouchableOpacity
+    disabled={!canCredit}
+    onPress={confirmCredit}
+    style={[styles.creditButton, !canCredit && styles.disabled]}
+    activeOpacity={0.8}
+  >
                 {savingOrder ? (
                   <ActivityIndicator size="small" color="#242E43" />
                 ) : (
                   <Text style={styles.creditButtonText}>Credit</Text>
                 )}
-              </TouchableOpacity>
+               </TouchableOpacity>
+)}
 
               <TouchableOpacity
                 disabled={!canPay}
@@ -552,9 +593,9 @@ const payload = {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#242E43",
   },
-  flex: { flex: 1 },
+  flex: { flex: 1, backgroundColor: "#FFFFFF" },
 
   header: {
     height: 62,
@@ -574,6 +615,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+    backgroundColor: "#FFFFFF",
   },
   loadingText: {
     marginTop: 12,

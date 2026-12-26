@@ -47,6 +47,7 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import * as FileSystem from "expo-file-system/legacy";
+import { getLineDiscount } from "../../utils/itemDiscount";
 
 import {
   fetchCustomers,
@@ -84,6 +85,9 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import CategoryModal from "../../components/CategoryModal";
 import CalculatorPane from "../../components/CalculatorPane";
 import ProfileScreen from "../Profile/ProfileScreen";
+import PurchaseScreen from "../Purchase/PurchaseScreen";
+import VendorsScreen from "../Vendor/VendorsScreen";
+import PurchaseListScreen from "../Purchase/PurchaseListScreen";
 import {
   fetchCategories,
   createCategory,
@@ -95,7 +99,6 @@ import { getCached, setCached, getCachedSync } from "../../utils/cache";
 const { SunmiScanner } = NativeModules;
 const scannerEmitter = DeviceEventEmitter;
 const APP = { name: "D'LumeBiz", registerType: "Default Register" };
-
 
 const CACHE_KEYS = {
   products: "pos:products:v1",
@@ -118,6 +121,7 @@ export default function POSScreen() {
   const company = authCompany || user?.company;
   const showSize = company?.show_size !== false;
   const showBU = company?.show_bags_units !== false;
+    const purchaseEnabled = company?.enable_purchase === true;
 
 const companyId =
   user?.company?._id ||
@@ -126,6 +130,8 @@ const companyId =
   null;
 
   const [activeNav, setActiveNav] = useState("cart");
+  const activeNavRef = useRef(activeNav);
+activeNavRef.current = activeNav;
   const [selectedCustomerAccount, setSelectedCustomerAccount] = useState(null);
   const [paymentCustomer, setPaymentCustomer] = useState(null);
 
@@ -716,8 +722,9 @@ const filteredProducts = useMemo(() => {
     data = data.filter((p) => {
       const name = (p.product || "").toLowerCase();
       const barcode = String(p.barcode ?? "").trim().toLowerCase();
+      const type = String(p.type || "").toLowerCase();
 
-      return name.includes(q) || barcode.includes(q);
+      return name.includes(q) || barcode.includes(q) || type.includes(q);
     });
   }
 
@@ -741,8 +748,8 @@ const handleEditInvoice = (invoice) => {
 
 
 
-  setEditingInvoice(invoice);
-  setActiveNav("cart");
+setEditingInvoice(invoice);
+setActiveNav("cart");
 };
 
 
@@ -1620,6 +1627,7 @@ const prefilledItems = invoiceItems.map((item, index) => {
     0
   );
 
+  
   return {
     ...(matchedProduct || {}),
     ...item,
@@ -1636,10 +1644,13 @@ const prefilledItems = invoiceItems.map((item, index) => {
       item.name ||
       "Item",
 
-    description: item.description || "",
+              type: saved.type || formData.type,
 
     qty,
     price,
+
+    discount_type: item.discount_type || "amount",
+    discount_value: Number(item.discount_value ?? item.discount_amount ?? 0),
 
     bags: bags > 0 ? bags : null,
     units_per_bag: units > 0 ? units : null,
@@ -1826,6 +1837,15 @@ const [quickPrefillUnits, setQuickPrefillUnits] = useState(null);
 const [pickerProduct, setPickerProduct] = useState(null); // long-press chips
 const [unitsMap, setUnitsMap] = useState({});
 const unitsStorageKey = companyId ? `pos:units-per-bag:v1:${companyId}` : null;
+const saveUnits = (productId, units) => {
+  setUnitsMap((prev) => {
+    const next = { ...prev, [productId]: units };
+    if (unitsStorageKey) {
+      AsyncStorage.setItem(unitsStorageKey, JSON.stringify(next)).catch(console.log);
+    }
+    return next;
+  });
+};
 
 useEffect(() => {
   if (!unitsStorageKey) {
@@ -2029,6 +2049,10 @@ const handleUpdateCartItem = (itemId, updates) => {
         units_per_bag: showBU ? updates.units : null,
         price: updates.price,
         description: updates.description,
+        ...(updates.discount_type !== undefined && {
+  discount_type: updates.discount_type,
+  discount_value: updates.discount_value,
+}),
       };
     })
   );
@@ -2110,22 +2134,29 @@ const { subtotal } = useMemo(() => {
   return { itemsCount: activeCartItems.length, subtotal: sub };
 }, [activeCartItems]);
 
-const discount = 0;
+const allowItemDiscount = company?.allow_item_wise_discount === true;
+
+const discount =
+  allowItemDiscount && !isReturnMode
+    ? Math.round(
+        activeCartItems.reduce((sum, i) => sum + getLineDiscount(i), 0) * 100
+      ) / 100
+    : 0;
+
 const tax = 0;
-const grandTotal = subtotal;
+const grandTotal = subtotal - discount;
 
   useEffect(() => {
     if (!route.params?.clearCart) return;
 
     const resetPOS = async () => {
-      setCartItems([]);
-      setSelectedCustomer(WALK_IN_CUSTOMER);
-      setSaleDate(null);
-
-      setSidebarCollapsed(true);
-      setActiveNav("cart");
-      setSearchText("");
-      setActiveCategory("all");
+setCartItems([]);
+setSelectedCustomer(WALK_IN_CUSTOMER);
+setSaleDate(null);
+setSidebarCollapsed(true);
+setActiveNav(route.params?.openNav || "cart");
+setSearchText("");
+setActiveCategory("all");
 
       // Post-checkout reset: the cart/customer/UI state genuinely needs to
       // clear, but the product catalog, customer list, and categories
@@ -2136,9 +2167,10 @@ const grandTotal = subtotal;
       await loadCustomers({ silent: true });
       await loadCategories({ silent: true });
 
-      navigation.setParams({
-        clearCart: undefined,
-      });
+  navigation.setParams({
+  clearCart: undefined,
+  openNav: undefined,
+});
     };
 
     resetPOS();
@@ -2173,9 +2205,10 @@ useEffect(() => {
       console.log("EVENT:", event);
       console.log("EVENT TYPE:", typeof event);
       console.log("========================================");
-
-      handleBarcodeScan(event);
+if (["purchases", "vendors", "purchaseList"].includes(activeNavRef.current)) return;
+handleBarcodeScan(event);
     }
+    
   );
 
   console.log("✅ Scanner event listener registered");
@@ -2224,6 +2257,10 @@ const items = cartItems.map((item) => ({
   units_per_bag: Number(item.units_per_bag) || 0,
 
   rate: Number(item.price ?? item.rate ?? 0),
+
+  discount_type: item.discount_type || "amount",
+  discount_value: Number(item.discount_value) || 0,
+  discount_amount: allowItemDiscount ? getLineDiscount(item) : 0,
 }));
 
   if (items.some((item) => item.qty <= 0 || item.rate < 0)) {
@@ -2238,8 +2275,8 @@ const items = cartItems.map((item) => ({
       customer_id: customerId,
       items,
       discount_amount: Number(discount) || 0,
-      transportationDetails,
-      invoice_date: saleDate || toYMD(new Date()),
+      transportationDetails,transportation_details: transportationDetails,
+       invoice_date: saleDate || toYMD(new Date()),
       ...(confirmRefund ? { confirmRefund: true } : {}),
     };
 
@@ -2415,6 +2452,9 @@ useEffect(() => {
         <View style={styles.mainContent}>
    <View style={styles.headerWrapper}>
 {activeNav !== "orders" &&
+ activeNav !== "purchases" &&
+  activeNav !== "vendors" &&  
+  activeNav !== "purchaseList" && 
  activeNav !== "Refund" &&
  activeNav !== "categories" &&
  activeNav !== "inventory" &&
@@ -2536,6 +2576,7 @@ onAddItem={handleAddProductFromPOS}
                   <CartPanel
   showSize={showSize}
   showBU={showBU}
+  showDiscount={allowItemDiscount && !isReturnMode}
                    cartItems={activeCartItems}
                     onClearCart={handleClearCart}
                     onIncrement={handleIncrement}
@@ -2754,6 +2795,8 @@ navigation.navigate("PaymentSummary", {
     qty: Number(item.qty) || 0,
     bags: Number(item.bags) || 0,
     units_per_bag: Number(item.units_per_bag) || 0,
+        units_per_bag: Number(item.units_per_bag) || 0,
+    discount_amount: allowItemDiscount ? getLineDiscount(item) : 0,
   })),
 
   customer:
@@ -2892,6 +2935,31 @@ onSearchChange={setCatalogSearchText}
   </View>
 )}
 
+<View style={[styles.fullContent, activeNav !== "purchases" && { display: "none" }]}>
+  <PurchaseScreen
+    active={activeNav === "purchases"}
+    products={products}
+    categories={categories}
+    showSize={showSize}
+    showBU={showBU}
+    isCalculatorMode={isCalculatorMode}
+    onMenuPress={() => setSidebarCollapsed(false)}
+    onPurchaseSaved={() => loadProducts({ silent: true })}
+    unitsMap={unitsMap}
+onSaveUnits={saveUnits}
+  />
+</View>
+{activeNav === "vendors" && (
+  <View style={styles.fullContent}>
+<VendorsScreen onMenuPress={() => setSidebarCollapsed(false)} />
+  </View>
+)}
+
+{activeNav === "purchaseList" && (
+  <View style={styles.fullContent}>
+    <PurchaseListScreen onMenuPress={() => setSidebarCollapsed(false)} />
+  </View>
+)}
 
 {activeNav === "payments" && (
   <View style={styles.fullContent}>
@@ -2969,7 +3037,8 @@ setEditingCategory(null);
   showBU={showBU}
   visible={!!managedItem}
   item={managedItem}
-  isCalculatorMode={isCalculatorMode}
+    isCalculatorMode={isCalculatorMode}
+  isReturnMode={isReturnMode}
   onClose={handleCloseManageItem}
   onApply={(updates) => {
     if (managedItem) {
@@ -3017,6 +3086,7 @@ setEditingCategory(null);
           _id: id,
           product: saved.product || formData.product,
           mrp: Number(saved.mrp ?? formData.mrp),
+                    description: saved.description || formData.description,
         };
 
         // 2. Show it in the product list immediately

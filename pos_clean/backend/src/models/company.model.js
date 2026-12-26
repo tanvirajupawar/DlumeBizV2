@@ -239,6 +239,11 @@ upi: {
       type: Boolean,
       default: true,
     },
+    allow_item_wise_discount: {
+  type: Boolean,
+  default: false,
+},
+enable_purchase: { type: Boolean, default: false },
   },
   {
     timestamps: true,

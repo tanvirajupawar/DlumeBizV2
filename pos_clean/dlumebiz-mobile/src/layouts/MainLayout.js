@@ -30,7 +30,7 @@ const menuItems = [
   { id: 3, icon: "🛒", title: "Sales", route: "SaleOrders" },
   { id: 4, icon: "📦", title: "Items", route: "Items", disabled: true },
   { id: 5, icon: "🧾", title: "Purchase", route: "PurchaseInvoice", disabled: true },
-  { id: 6, icon: "👥", title: "Vendors Account", route: "Vendors", disabled: true },
+  { id: 6, icon: "👥", title: "vendors Account", route: "vendors", disabled: true },
     // { id: 7, icon: "⚙️", title: "Create Order", route: "CreateOrder" },
 
   // { id: 8, icon: "📦", title: "Add Stocks", route: "Stocks" },

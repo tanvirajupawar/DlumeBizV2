@@ -10,473 +10,255 @@ import CustomerReturnAllocation from "../models/customer_return_allocation.model
 import mongoose from "mongoose";
 import Payment from "../models/payment.model.js";
 import Refund from "../models/refund.model.js";
+import StockManagement from "../models/stock_management.model.js";
 
 
 export const createSale = async (req, res) => {
+  const fail = (status, message) =>
+    res.status(status).json({ success: false, message });
+
   try {
     const companyId = req.user.company_id;
+    const {
+      source,
+      sale_mode,
+      customer_id,
+      items,
+      discount_amount = 0,
+      transportation_details = "",
+      invoice_date,
+    } = req.body;
 
-const {
-  source,
-  sale_mode,
-  customer_id,
-  items,
-  discount_amount = 0,
-  transportation_details = "",
-  invoice_date,
-} = req.body;
-
-console.log("📅 BACKEND RECEIVED invoice_date:", req.body.invoice_date);
-console.log("📦 BACKEND RECEIVED BODY:", JSON.stringify(req.body, null, 2));
-
-    // --------------------------------
-    // 1. BASIC VALIDATION
-    // --------------------------------
-
-    if (!source || !["POS", "MOBILE"].includes(source)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid sale source",
-      });
-    }
-
-    if (!sale_mode || !["PRODUCT", "CALCULATOR"].includes(sale_mode)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid sale mode",
-      });
-    }
-
+    // 1. Validation (no database calls)
+    if (!["POS", "MOBILE"].includes(source)) return fail(400, "Invalid sale source");
+    if (!["PRODUCT", "CALCULATOR"].includes(sale_mode)) return fail(400, "Invalid sale mode");
     if (!Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: "At least one sale item is required",
-      });
+      return fail(400, "At least one sale item is required");
     }
 
-// Validate selected invoice/sale date
-let selectedInvoiceDate = new Date();
-
-if (invoice_date) {
-  const parsedDate = new Date(invoice_date);
-
-  if (Number.isNaN(parsedDate.getTime())) {
-    return res.status(400).json({
-      success: false,
-      message: "Invalid invoice date",
-    });
-  }
-
-  // Preserve the selected calendar date using local midnight.
-  selectedInvoiceDate = parsedDate;
-}
-
-    // --------------------------------
-    // 2. GET COMPANY
-    // --------------------------------
-
-    const company = await Company.findById(companyId);
-
-    if (!company) {
-      return res.status(404).json({
-        success: false,
-        message: "Company not found",
-      });
-    }
-
-    // --------------------------------
-    // 3. CHECK COMPANY POS MODE
-    // --------------------------------
-
-    if (company.pos_mode !== sale_mode) {
-      return res.status(400).json({
-        success: false,
-        message: `Company is configured for ${company.pos_mode} mode`,
-      });
-    }
-
-  
-
-// --------------------------------
-// 4. VALIDATE CUSTOMER
-// --------------------------------
-
-// Walk-in customer is not a real MongoDB Customer
-const normalizedCustomerId =
-  customer_id === "walk-in" || !customer_id
-    ? null
-    : customer_id;
-
-
-let customerForSale = null;
-
-if (normalizedCustomerId) {
-  customerForSale = await Customer.findOne({
-    _id: normalizedCustomerId,
-    company_id: companyId,
-    is_active: true,
-  });
-
-  if (!customerForSale) {
-    return res.status(404).json({
-      success: false,
-      message: "Customer not found",
-    });
-  }
-}
-
-
-    // --------------------------------
-    // 5. VALIDATE DISCOUNT
-    // --------------------------------
+    const selectedInvoiceDate = invoice_date ? new Date(invoice_date) : new Date();
+    if (Number.isNaN(selectedInvoiceDate.getTime())) return fail(400, "Invalid invoice date");
 
     const discount = Number(discount_amount);
-
-    if (!Number.isFinite(discount) || discount < 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid discount amount",
-      });
-    }
-
-    // --------------------------------
-    // 6. VALIDATE ITEMS + CALCULATE
-    // --------------------------------
-
-    const preparedItems = [];
-    let subtotal = 0;
+    if (!Number.isFinite(discount) || discount < 0) return fail(400, "Invalid discount amount");
 
     for (const item of items) {
-
-      console.log("🛍️ BAG DATA RECEIVED:", {
-  product_name: item.product_name,
-  qty: item.qty,
-  bags: item.bags,
-  units_per_bag: item.units_per_bag,
-});
       const qty = Number(item.qty);
       const rate = Number(item.rate);
-
-      if (!Number.isFinite(qty) || qty <= 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Item quantity must be greater than 0",
-        });
+      if (!Number.isFinite(qty) || qty <= 0) return fail(400, "Item quantity must be greater than 0");
+      if (!Number.isFinite(rate) || rate < 0) return fail(400, "Item rate cannot be negative");
+      if (sale_mode === "PRODUCT" && !item.product_id) {
+        return fail(400, "product_id is required for PRODUCT sale");
       }
-
-      if (!Number.isFinite(rate) || rate < 0) {
-        return res.status(400).json({
-          success: false,
-          message: "Item rate cannot be negative",
-        });
+      if (sale_mode === "CALCULATOR" && item.product_id) {
+        return fail(400, "product_id is not allowed for CALCULATOR sale");
       }
-let product = null;
+    }
 
-if (sale_mode === "PRODUCT") {
-  if (!item.product_id) {
-    return res.status(400).json({
-      success: false,
-      message: "product_id is required for PRODUCT sale",
-    });
-  }
+    const normalizedCustomerId =
+      customer_id === "walk-in" || !customer_id ? null : customer_id;
 
-  product = await Product.findOne({
-    _id: item.product_id,
-    company_id: companyId,
-  }).lean();
+    const productIds =
+      sale_mode === "PRODUCT"
+        ? [...new Set(items.map((i) => String(i.product_id)))]
+        : [];
 
-  if (!product) {
-    return res.status(404).json({
-      success: false,
-      message: "Product not found",
-    });
-  }
-}
+    // 2. Load everything in parallel
+    const [company, customer, products, stocks] = await Promise.all([
+      Company.findById(companyId).lean(),
+      normalizedCustomerId
+        ? Customer.findOne({
+            _id: normalizedCustomerId,
+            company_id: companyId,
+            is_active: true,
+          }).lean()
+        : null,
+      productIds.length
+        ? Product.find({ _id: { $in: productIds }, company_id: companyId }).lean()
+        : [],
+      productIds.length
+        ? StockManagement.find({ product_id: { $in: productIds }, company_id: companyId })
+        : [],
+    ]);
 
-      // CALCULATOR sale
-      if (sale_mode === "CALCULATOR") {
-        if (item.product_id) {
-          return res.status(400).json({
-            success: false,
-            message: "product_id is not allowed for CALCULATOR sale",
-          });
-        }
+    if (!company) return fail(404, "Company not found");
+    if (company.pos_mode !== sale_mode) {
+      return fail(400, `Company is configured for ${company.pos_mode} mode`);
+    }
+    if (normalizedCustomerId && !customer) return fail(404, "Customer not found");
 
-     
-      }
+    const productMap = new Map(products.map((p) => [String(p._id), p]));
+    const stockMap = new Map(stocks.map((s) => [String(s.product_id), s]));
 
+    // Check products and stock BEFORE creating the sale
+    for (const id of productIds) {
+      if (!productMap.has(id)) return fail(404, "Product not found");
+      if (!stockMap.has(id)) return fail(409, `Stock record not found for product ${id}`);
+    }
+
+    // 3. Prepare items
+    let subtotal = 0;
+
+    const preparedItems = items.map((item) => {
+      const product = productMap.get(String(item.product_id));
+      const qty = Number(item.qty);
+      const rate = Number(item.rate);
       const amount = qty * rate;
-
       subtotal += amount;
 
-preparedItems.push({
-  company_id: companyId,
-  product_id: item.product_id || null,
-product_name:
-  item.product_name ||
-  item.product ||
-  product?.product ||
-  "",
-type:
-  item.type ||
-  item.product_type ||
-  item.productType ||
-  product?.type ||
-  product?.product_type ||
-  product?.productType ||
-  product?.item_type ||
-  "",
-size:
-  item.size ||
-  item.product_size ||
-  item.productSize ||
-  item.size_name ||
-  item.variant_size ||
-  product?.size ||
-  product?.product_size ||
-  product?.productSize ||
-  product?.size_name ||
-  product?.variant_size ||
-  "",
-description: item.description || "",
+      return {
+        company_id: companyId,
+        product_id: item.product_id || null,
+        product_name: item.product_name || item.product || product?.product || "",
+        type:
+          item.type || item.product_type || item.productType ||
+          product?.type || product?.product_type || product?.productType ||
+          product?.item_type || "",
+        size:
+          item.size || item.product_size || item.productSize ||
+          item.size_name || item.variant_size ||
+          product?.size || product?.product_size || product?.productSize ||
+          product?.size_name || product?.variant_size || "",
+        description: item.description || "",
+        qty,
+        bags: Number(item.bags) || 0,
+        units_per_bag: Number(item.units_per_bag) || 0,
+        rate,
+        amount,
+        discount_type: item.discount_type === "percent" ? "percent" : "amount",
+        discount_value: Math.max(0, Number(item.discount_value) || 0),
+        discount_amount: Math.min(amount, Math.max(0, Number(item.discount_amount) || 0)),
+        unit: item.unit || "",
+        hsn: item.hsn || "",
+        gst_rate: 0,
+      };
+    });
 
-  qty,
-  bags: Number(item.bags) || 0,
-  units_per_bag: Number(item.units_per_bag) || 0,
+    if (discount > subtotal) return fail(400, "Discount cannot be greater than subtotal");
+    const totalAmount = Number((subtotal - discount).toFixed(2));
 
-  rate,
-  amount,
-  unit: item.unit || "",
-  hsn: item.hsn || "",
-  gst_rate: 0,
-});
-    }
+    // 4. Previous outstanding
+    const getPreviousOutstanding = async () => {
+      if (!customer) return 0;
 
-    // --------------------------------
-    // 7. CALCULATE FINAL TOTAL
-    // --------------------------------
-
-    if (discount > subtotal) {
-      return res.status(400).json({
-        success: false,
-        message: "Discount cannot be greater than subtotal",
-      });
-    }
-
-    const totalAmount = subtotal - discount;
-
-
-    
-    // --------------------------------
-    // CALCULATE PREVIOUS OUTSTANDING
-    // --------------------------------
-
-    let previousOutstanding = 0;
-
-    if (normalizedCustomerId && customerForSale) {
-      // Get this customer's existing invoices
       const previousSales = await Sale.find({
         company_id: companyId,
         customer_id: normalizedCustomerId,
       })
-        .select("_id total_amount")
+        .select("total_amount")
         .lean();
 
-      const previousSaleIds = previousSales.map(
-        (previousSale) => previousSale._id
+      const saleFilter = {
+        company_id: companyId,
+        sale_id: { $in: previousSales.map((s) => s._id) },
+      };
+
+      const [payments, returns, openingPayments] = await Promise.all([
+        PaymentAllocation.find(saleFilter).select("amount").lean(),
+        CustomerReturnAllocation.find(saleFilter).select("amount").lean(),
+        CustomerLedger.find({
+          company_id: companyId,
+          customer_id: normalizedCustomerId,
+          type: "PAYMENT",
+          sale_id: null,
+          description: "Payment against opening balance",
+        })
+          .select("credit")
+          .lean(),
+      ]);
+
+      const sum = (rows, key) => rows.reduce((t, r) => t + Number(r[key] || 0), 0);
+
+      const remainingOpening = Math.max(
+        0,
+        Number((Number(customer.opening_balance || 0) - sum(openingPayments, "credit")).toFixed(2))
       );
 
-      // Calculate the total value of previous invoices
-      const previousSalesTotal = previousSales.reduce(
-        (sum, previousSale) =>
-          sum + Number(previousSale.total_amount || 0),
-        0
+      return Number(
+        (
+          remainingOpening +
+          sum(previousSales, "total_amount") -
+          sum(payments, "amount") -
+          sum(returns, "amount")
+        ).toFixed(2)
       );
+    };
 
-// Calculate payments allocated to previous invoices
-const previousAllocations = previousSaleIds.length
-  ? await PaymentAllocation.find({
-      company_id: companyId,
-      sale_id: { $in: previousSaleIds },
-    }).lean()
-  : [];
+    const previousOutstanding = await getPreviousOutstanding();
 
-const previousPaymentsTotal = previousAllocations.reduce(
-  (sum, allocation) =>
-    sum + Number(allocation.amount || 0),
-  0
-);
-
-// Calculate returns allocated to previous invoices
-const previousReturnAllocations = previousSaleIds.length
-  ? await CustomerReturnAllocation.find({
-      company_id: companyId,
-      sale_id: { $in: previousSaleIds },
-    }).lean()
-  : [];
-
-const previousReturnsTotal = previousReturnAllocations.reduce(
-  (sum, allocation) =>
-    sum + Number(allocation.amount || 0),
-  0
-);
-
-const openingBalance = Number(
-  customerForSale.opening_balance || 0
-);
-
-// Payments already applied to opening balance
-const openingBalancePayments = await CustomerLedger.find({
-  company_id: companyId,
-  customer_id: normalizedCustomerId,
-  type: "PAYMENT",
-  sale_id: null,
-  description: "Payment against opening balance",
-}).lean();
-
-const openingBalancePaid = openingBalancePayments.reduce(
-  (sum, entry) => sum + Number(entry.credit || 0),
-  0
-);
-
-const remainingOpeningBalance = Math.max(
-  0,
-  Number((openingBalance - openingBalancePaid).toFixed(2))
-);
-
-previousOutstanding = Number(
-  (
-    remainingOpeningBalance +
-    previousSalesTotal -
-    previousPaymentsTotal -
-    previousReturnsTotal
-  ).toFixed(2)
-);
-}
-
-    // --------------------------------
-    // 8. GENERATE INVOICE NUMBER
-    // --------------------------------
-
+    // 5. Create sale
     const invoiceNo = await getNextInvoiceNumber(companyId);
 
-    // --------------------------------
-    // 9. CREATE SALE
-    // --------------------------------
-
-    
-const sale = await Sale.create({
-  company_id: companyId,
-  customer_id: normalizedCustomerId,
-
-  source,
-  sale_mode,
-
-  invoice_no: invoiceNo,
-invoice_date: selectedInvoiceDate,
-
-  subtotal,
-  discount_amount: discount,
-  total_amount: totalAmount,
-
-  previous_outstanding: previousOutstanding,
-
-  // Transportation details
-  transportation_details:
-    typeof transportation_details === "string"
-      ? transportation_details.trim()
-      : "",
-
-  created_by: req.user._id,
-});
-
-    // --------------------------------
-    // 10. CREATE SALE ITEMS
-    // --------------------------------
-
-    const saleItems = preparedItems.map((item) => ({
-      ...item,
-      sale_id: sale._id,
-    }));
-
-    await SaleItem.insertMany(saleItems);
-
-
-    // Update stock for PRODUCT sales only.
-if (sale_mode === "PRODUCT") {
-  const StockManagement = (await import(
-    "../models/stock_management.model.js"
-  )).default;
-
-  for (const item of preparedItems) {
-    const stock = await StockManagement.findOne({
-      product_id: item.product_id,
+    const sale = await Sale.create({
       company_id: companyId,
+      customer_id: normalizedCustomerId,
+      source,
+      sale_mode,
+      invoice_no: invoiceNo,
+      invoice_date: selectedInvoiceDate,
+      subtotal,
+      discount_amount: discount,
+      total_amount: totalAmount,
+      previous_outstanding: previousOutstanding,
+      transportation_details:
+        typeof transportation_details === "string" ? transportation_details.trim() : "",
+      created_by: req.user._id,
     });
 
-    if (!stock) {
-      throw new Error(
-        `Stock record not found for product ${item.product_id}`
+    // 6. Save items, stock and ledger together
+    const soldQty = new Map();
+    if (sale_mode === "PRODUCT") {
+      for (const item of preparedItems) {
+        const key = String(item.product_id);
+        soldQty.set(key, (soldQty.get(key) || 0) + item.qty);
+      }
+    }
+
+    const writes = [
+      SaleItem.insertMany(preparedItems.map((item) => ({ ...item, sale_id: sale._id }))),
+      ...[...soldQty].map(([id, qty]) => {
+        const stock = stockMap.get(id);
+        stock.out = Number(stock.out || 0) + qty;
+        return stock.save(); // keeps the model's total_stock calculation
+      }),
+    ];
+
+    if (company.payment_mode === "CREDIT" && sale.customer_id) {
+      writes.push(
+        CustomerLedger.create({
+          company_id: companyId,
+          customer_id: sale.customer_id,
+          type: "SALE",
+          sale_id: sale._id,
+          debit: totalAmount,
+          credit: 0,
+          description: `Invoice ${sale.invoice_no}`,
+          transaction_date: sale.invoice_date,
+        })
       );
     }
 
-    stock.out = Number(stock.out || 0) + item.qty;
-
-    // The stock model recalculates total_stock = in - out.
-    await stock.save();
-  }
-}
-
-    // --------------------------------
-// 11. CREATE CUSTOMER LEDGER ENTRY
-// --------------------------------
-
-if (
-  company.payment_mode === "CREDIT" &&
-  sale.customer_id
-) {
-  await CustomerLedger.create({
-    company_id: companyId,
-    customer_id: sale.customer_id,
-    type: "SALE",
-    sale_id: sale._id,
-    debit: totalAmount,
-    credit: 0,
-    description: `Invoice ${sale.invoice_no}`,
-    transaction_date: sale.invoice_date,
-  });
-}
-
-    // --------------------------------
-    // 12. RESPONSE
-    // --------------------------------
+    await Promise.all(writes);
 
     return res.status(201).json({
       success: true,
       message: "Sale created successfully",
-
-
-data: {
-  sale_id: sale._id,
-  invoice_no: sale.invoice_no,
-  invoice_date: sale.invoice_date,
-
-  source: sale.source,
-  sale_mode: sale.sale_mode,
-  customer_id: sale.customer_id,
-
-  subtotal: sale.subtotal,
-  discount_amount: sale.discount_amount,
-  total_amount: sale.total_amount,
-
-  previous_outstanding: sale.previous_outstanding,
-  transportation_details: sale.transportation_details,
-},
-
+      data: {
+        sale_id: sale._id,
+        invoice_no: sale.invoice_no,
+        invoice_date: sale.invoice_date,
+        source: sale.source,
+        sale_mode: sale.sale_mode,
+        customer_id: sale.customer_id,
+        subtotal: sale.subtotal,
+        discount_amount: sale.discount_amount,
+        total_amount: sale.total_amount,
+        previous_outstanding: sale.previous_outstanding,
+        transportation_details: sale.transportation_details,
+      },
     });
   } catch (error) {
     console.error("Create sale error:", error);
-
     return res.status(500).json({
       success: false,
       message: "Failed to create sale",
@@ -1048,6 +830,14 @@ const oldOpeningBalancePayments = normalizedCustomerId
           units_per_bag: Number(item.units_per_bag) || 0,
           rate,
           amount,
+          // Item-wise discount
+          discount_type: item.discount_type === "percent" ? "percent" : "amount",
+          discount_value: Math.max(0, Number(item.discount_value) || 0),
+          // Never negative, never more than the line total
+          discount_amount: Math.min(
+            amount,
+            Math.max(0, Number(item.discount_amount) || 0)
+          ),
           unit: item.unit || "",
           hsn: item.hsn || "",
           gst_rate: 0,
@@ -1826,4 +1616,3 @@ return res.status(responseStatus).json({
     await session.endSession();
   }
 };
-

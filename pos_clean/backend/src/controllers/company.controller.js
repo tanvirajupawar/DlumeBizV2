@@ -2,14 +2,15 @@ import Company from "../models/company.model.js";
 
 export const createCompany = async (req, res) => {
   try {
-    const {
-      name,
-      email,
-      mobile,
-      pos_mode,
-      payment_mode,
-      plan_duration_months,
-    } = req.body;
+const {
+  name,
+  email,
+  mobile,
+  pos_mode,
+  payment_mode,
+  plan_duration_months,
+  enable_purchase,
+} = req.body;
 
     // =========================
     // REQUIRED FIELDS
@@ -73,6 +74,7 @@ export const createCompany = async (req, res) => {
 
       pos_mode: pos_mode || "PRODUCT",
       payment_mode: payment_mode || "NON_CREDIT",
+            enable_purchase: enable_purchase === true,
 
       plan_duration_months: duration,
       subscription_status: "ACTIVE",
@@ -153,6 +155,7 @@ logo,
       barcode_label_size,
       show_size,
       show_bags_units,
+      allow_item_wise_discount,
     } = req.body;
 
     const company = await Company.findById(req.user.company_id);
@@ -272,6 +275,10 @@ if (upi !== undefined) {
     if (typeof show_bags_units === "boolean") {
       company.show_bags_units = show_bags_units;
     }
+
+    if (typeof allow_item_wise_discount === "boolean") {
+  company.allow_item_wise_discount = allow_item_wise_discount;
+}
 
     await company.save();
 

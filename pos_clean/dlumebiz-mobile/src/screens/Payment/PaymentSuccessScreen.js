@@ -90,7 +90,7 @@ export default function PaymentSuccessScreen({ route, navigation }) {
 
     } else {
        timer = setTimeout(() => {
-        navigation.replace('Vendors');
+        navigation.replace('vendors');
       }, 2800);
 
     }

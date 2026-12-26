@@ -33,6 +33,7 @@ const ProductCard = memo(function ProductCard({
   cardWidth,
   onPress,
   onLongPress,
+  priceMode,
 }) {
   const name = product.product || product.name || 'Unnamed';
 
@@ -50,7 +51,11 @@ const ProductCard = memo(function ProductCard({
     ? String(product.size).trim()
     : '';
 
-  const price = Number(product.price || 0);
+const price = Number(
+  priceMode === "purchase"
+    ? product.purchase_price ?? product.cost_price ?? 0
+    : product.price || 0
+);
 
   const imageUri = product.image
     ? String(product.image).trim()
@@ -155,6 +160,7 @@ export default function OrderPane({
   onProductPress,
   onProductLongPress,
   onAddItem,
+    priceMode, 
 }) {
   const [containerWidth, setContainerWidth] = useState(0);
 
@@ -183,9 +189,10 @@ export default function OrderPane({
         cardWidth={cardWidth}
         onPress={onProductPress}
         onLongPress={onProductLongPress}
+         priceMode={priceMode} 
       />
     ),
-    [cardWidth, onProductPress, onProductLongPress]
+     [cardWidth, onProductPress, onProductLongPress, priceMode] 
   );
 
   const renderCategory = useCallback(

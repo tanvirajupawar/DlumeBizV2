@@ -1,4 +1,3 @@
-
 const escapeHtml = (value) =>
   String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -55,7 +54,12 @@ const formatDate = (isoDate) => {
 const getItemData = (item) => {
   const qty = getNumber(item?.qty);
   const rate = getNumber(item?.rate);
-  const amount = getNumber(item?.amount);
+  const discount = getNumber(item?.discount_amount);
+  // Line amount after the item discount
+  const amount =
+    discount > 0
+      ? Math.max(0, qty * rate - discount)
+      : getNumber(item?.amount);
 
   const isCalculatorItem = item?.isCalculatorItem === true;
 
@@ -101,17 +105,19 @@ const getItemData = (item) => {
     bagsUnit,
     qty: fmt(qty),
     rate: fmt(rate),
+    disc: discount > 0 ? fmt(discount) : "-",
     amount: fmt(amount),
   };
 };
 
 // Same dynamic column-width calculation as ReceiptFormatter.java
-const getReceiptColumnWidths = (items, nominalWidth, totals) => {
+const getReceiptColumnWidths = (items, nominalWidth, totals, hasDisc) => {
   let qtyLen = "QTY".length;
   let rateLen = "RATE".length;
   let amtLen = "AMOUNT".length;
   let sizeLen = "SIZE".length;
   let bagsLen = "B*U".length;
+  let discLen = "DISC".length;
 
   items.forEach((item) => {
     const values = getItemData(item);
@@ -121,6 +127,7 @@ const getReceiptColumnWidths = (items, nominalWidth, totals) => {
     amtLen = Math.max(amtLen, values.amount.length);
     sizeLen = Math.max(sizeLen, Math.max(1, values.size.length));
     bagsLen = Math.max(bagsLen, values.bagsUnit.length);
+    discLen = Math.max(discLen, values.disc.length);
   });
 
   amtLen = Math.max(amtLen, (`₹${fmt(totals.invoiceAmount)}`).length);
@@ -140,9 +147,10 @@ const getReceiptColumnWidths = (items, nominalWidth, totals) => {
   let amtWeight = amtLen + 1;
   let sizeWeight = sizeLen + 1;
   let bagsWeight = bagsLen + 1;
+  let discWeight = hasDisc ? discLen + 1 : 0;
 
   const fixedWidth =
-    sizeWeight + bagsWeight + qtyWeight + rateWeight + amtWeight;
+    sizeWeight + bagsWeight + qtyWeight + rateWeight + discWeight + amtWeight;
 
   let itemWeight = Math.max(1, nominalWidth - fixedWidth);
 
@@ -153,6 +161,7 @@ const getReceiptColumnWidths = (items, nominalWidth, totals) => {
     bagsWeight = Math.min(bagsWeight, 7);
     qtyWeight = Math.min(qtyWeight, 6);
     rateWeight = Math.min(rateWeight, 8);
+    discWeight = Math.min(discWeight, 7);
 
     amtWeight = Math.max(
       6,
@@ -160,7 +169,8 @@ const getReceiptColumnWidths = (items, nominalWidth, totals) => {
         sizeWeight -
         bagsWeight -
         qtyWeight -
-        rateWeight
+        rateWeight -
+        discWeight
     );
 
     itemWeight = Math.max(
@@ -170,6 +180,7 @@ const getReceiptColumnWidths = (items, nominalWidth, totals) => {
         bagsWeight -
         qtyWeight -
         rateWeight -
+        discWeight -
         amtWeight
     );
   }
@@ -180,6 +191,7 @@ const getReceiptColumnWidths = (items, nominalWidth, totals) => {
     bagsWeight,
     qtyWeight,
     rateWeight,
+    ...(hasDisc ? [discWeight] : []),
     amtWeight,
   ];
 };
@@ -189,7 +201,7 @@ const makeDivider = (width) => "-".repeat(width);
 const renderCell = (value, className = "") =>
   `<td class="${className}">${escapeHtml(value)}</td>`;
 
-const renderItemRows = (items) =>
+const renderItemRows = (items, hasDisc) =>
   items
     .map((item) => {
       const values = getItemData(item);
@@ -201,6 +213,7 @@ const renderItemRows = (items) =>
           ${renderCell(values.bagsUnit)}
           ${renderCell(values.qty, "right")}
           ${renderCell(values.rate, "right")}
+          ${hasDisc ? renderCell(values.disc, "right") : ""}
           ${renderCell(values.amount, "right")}
         </tr>
       `;
@@ -257,10 +270,24 @@ const nominalWidth = 48;
     remainingOutstanding,
   };
 
+  // DISC column only when at least one item has a discount
+  const itemDiscountTotal = items.reduce(
+    (sum, item) => sum + getNumber(item?.discount_amount),
+    0
+  );
+  const hasDisc = itemDiscountTotal > 0;
+
+  // Item discounts are already deducted per line: footer shows only the extra
+  const billDiscount =
+    getNumber(receipt?.discountValue) || getNumber(receipt?.discount);
+  const overallDiscount =
+    Math.round((billDiscount - itemDiscountTotal) * 100) / 100;
+
   const tableCols = getReceiptColumnWidths(
     items,
     nominalWidth,
-    totals
+    totals,
+    hasDisc
   );
 
   const totalWidth = tableCols.reduce(
@@ -269,7 +296,7 @@ const nominalWidth = 48;
   );
 
   const labelWeight = tableCols
-    .slice(0, 5)
+    .slice(0, -1)
     .reduce((sum, width) => sum + width, 0);
 
   const columnPercentages = tableCols.map(
@@ -293,6 +320,7 @@ const nominalWidth = 48;
       <th>B*U</th>
       <th class="right">QTY</th>
       <th class="right">RATE</th>
+      ${hasDisc ? '<th class="right">DISC</th>' : ""}
       <th class="right">AMOUNT</th>
     </tr>
   `;
@@ -528,13 +556,19 @@ table {
             ${tableHeader}
           </thead>
           <tbody>
-            ${renderItemRows(items)}
+            ${renderItemRows(items, hasDisc)}
           </tbody>
         </table>
 
         <div class="divider">${escapeHtml(divider)}</div>
 
         <div class="total-block">
+          ${
+            overallDiscount > 0
+              ? renderTotalRow("Total", money(invoiceAmount + overallDiscount)) +
+                renderTotalRow("Discount", `- ${money(overallDiscount)}`)
+              : ""
+          }
           ${renderTotalRow("Invoice Amount", money(invoiceAmount))}
           ${renderTotalRow(
             "Previous Outstanding",

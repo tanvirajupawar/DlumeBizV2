@@ -10,1012 +10,314 @@ import mongoose from "mongoose";
 
 export const createPayment = async (req, res) => {
   let session = null;
-  let transactionStarted = false;
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const fail = (status, message) =>
+    res.status(status).json({ success: false, message });
 
   try {
-    session = await mongoose.startSession();
     const companyId = req.user.company_id;
-    const userId = req.user._id;
+    const {
+      sale_id,
+      customer_id,
+      amount,
+      payment_method,
+      payment_date,
+      reference_no = "",
+      remarks = "",
+    } = req.body;
 
-const {
-  sale_id,
-  customer_id,
-  amount,
-  payment_method,
-  payment_date,
-  reference_no = "",
-  remarks = "",
-} = req.body;
-
-    // --------------------------------
-    // 1. BASIC VALIDATION
-    // --------------------------------
-if (!sale_id && !customer_id) {
-  return res.status(400).json({
-    success: false,
-    message: "sale_id or customer_id is required",
-  });
-}
+    if (!sale_id && !customer_id) return fail(400, "sale_id or customer_id is required");
 
     const paymentAmount = Number(amount);
-
     if (!Number.isFinite(paymentAmount) || paymentAmount <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Payment amount must be greater than 0",
-      });
+      return fail(400, "Payment amount must be greater than 0");
+    }
+    if (!["CASH", "CARD", "UPI", "OTHER"].includes(payment_method)) {
+      return fail(400, "Invalid payment method");
     }
 
-  if (!["CASH", "CARD", "UPI", "OTHER"].includes(payment_method)) {
-  return res.status(400).json({
-    success: false,
-    message: "Invalid payment method",
-  });
-}
-session.startTransaction();
-transactionStarted = true;
+    session = await mongoose.startSession();
+    session.startTransaction();
+    // Queries in one transaction must run one at a time (no Promise.all)
 
+    const company = await Company.findById(companyId).session(session).lean();
+    if (!company) return fail(404, "Company not found");
 
-    // --------------------------------
-    // 2. GET COMPANY
-    // --------------------------------
-
-const company = await Company.findById(companyId).session(session);
-
-    if (!company) {
-      return res.status(404).json({
-        success: false,
-        message: "Company not found",
-      });
+    let sale = null;
+    if (sale_id) {
+      sale = await Sale.findOne({ _id: sale_id, company_id: companyId })
+        .session(session)
+        .lean();
+      if (!sale) return fail(404, "Sale not found");
     }
 
-
-
-// --------------------------------
-// 3. FIND CURRENT SALE / CUSTOMER
-// --------------------------------
-
-let sale = null;
-let customer = null;
-
-// --------------------------------
-// 3A. INVOICE SELECTED
-// --------------------------------
-
-if (sale_id) {
-  sale = await Sale.findOne({
-    _id: sale_id,
-    company_id: companyId,
-  }).session(session);
-
-  if (!sale) {
-    return res.status(404).json({
-      success: false,
-      message: "Sale not found",
-    });
-  }
-}
-
-// --------------------------------
-// 3B. FIND CUSTOMER
-// --------------------------------
-
-const targetCustomerId = sale?.customer_id || customer_id;
-
-if (targetCustomerId) {
-  customer = await Customer.findOne({
-    _id: targetCustomerId,
-    company_id: companyId,
-    is_active: true,
-  }).session(session);
-
-  if (!customer) {
-    return res.status(404).json({
-      success: false,
-      message: "Customer not found",
-    });
-  }
-}
-
-// --------------------------------
-// 4. NON-CREDIT / WALK-IN RULES
-// --------------------------------
-
-if (sale) {
-  if (company.payment_mode === "NON_CREDIT") {
-    if (paymentAmount < Number(sale.total_amount || 0)) {
-      return res.status(400).json({
-        success: false,
-        message: "Full payment is required for NON_CREDIT mode",
-      });
-    }
-  }
-
-  if (company.payment_mode === "CREDIT" && !sale.customer_id) {
-    if (paymentAmount < Number(sale.total_amount || 0)) {
-      return res.status(400).json({
-        success: false,
-        message: "Walk-in sale must be paid in full",
-      });
-    }
-  }
-}
-
-// --------------------------------
-// 4A. RECEIPT ACCOUNT SNAPSHOT
-// Previous outstanding EXCLUDES current invoice
-// --------------------------------
-
-let previousOutstanding = 0;
-
-let openingBalanceReturnAmount = 0;
-
-if (
-  customer &&
-  company.payment_mode === "CREDIT"
-) {
-  // Remaining opening balance
-  const originalOpeningBalance = Number(
-    customer.opening_balance || 0
-  );
-
-  const openingBalancePayments =
-    await CustomerLedger.find({
-      company_id: companyId,
-      customer_id: customer._id,
-      type: "PAYMENT",
-      sale_id: null,
-      description: "Payment against opening balance",
-    })
-      .session(session)
-      .lean();
-
-  const openingBalancePaid =
-    openingBalancePayments.reduce(
-      (total, entry) =>
-        total + Number(entry.credit || 0),
-      0
-    );
-
-
-
-
-const remainingOpeningBalance = Math.max(
-  0,
-  Math.round(
-    (
-   originalOpeningBalance - openingBalancePaid
-    ) * 100
-  ) / 100
-);
-
-
-  // Previous customer invoices
-  // Current invoice is explicitly excluded.
-  const previousSales = await Sale.find({
-    company_id: companyId,
-    customer_id: customer._id,
-    ...(sale?._id
-      ? { _id: { $ne: sale._id } }
-      : {}),
-  })
-    .session(session)
-    .lean();
-
-  let previousInvoicesOutstanding = 0;
-
-  for (const previousSale of previousSales) {
-    const previousAllocations =
-      await PaymentAllocation.find({
+    let customer = null;
+    const targetCustomerId = sale?.customer_id || customer_id;
+    if (targetCustomerId) {
+      customer = await Customer.findOne({
+        _id: targetCustomerId,
         company_id: companyId,
-        sale_id: previousSale._id,
+        is_active: true,
       })
         .session(session)
         .lean();
-
-    const previousPaid =
-      previousAllocations.reduce(
-        (total, allocation) =>
-          total + Number(allocation.amount || 0),
-        0
-      );
-
-   
-const previousReturnAllocations =
-  await CustomerReturnAllocation.find({
-    company_id: companyId,
-    sale_id: previousSale._id,
-  })
-    .session(session)
-    .lean();
-
-const previousReturned = previousReturnAllocations.reduce(
-  (total, allocation) =>
-    total + Number(allocation.amount || 0),
-  0
-);
-
-const previousRemaining = Math.max(
-  0,
-  Math.round(
-    (
-      Number(previousSale.total_amount || 0) -
-      previousPaid -
-      previousReturned
-    ) * 100
-  ) / 100
-);
-
-
-    previousInvoicesOutstanding +=
-      previousRemaining;
-  }
-
-
-
-
-previousOutstanding = Math.max(
-  0,
-  Math.round(
-    (
-      remainingOpeningBalance +
-      previousInvoicesOutstanding
-    ) * 100
-  ) / 100
-);
-
-
-}
-
-// --------------------------------
-// 5. CURRENT SALE BALANCE
-// --------------------------------
-
-let currentAlreadyPaid = 0;
-let currentRemaining = 0;
-
-if (sale) {
-  const currentAllocations = await PaymentAllocation.find({
-    company_id: companyId,
-    sale_id: sale._id,
-  })
-    .session(session)
-    .lean();
-
-  currentAlreadyPaid = currentAllocations.reduce(
-    (total, allocation) =>
-      total + Number(allocation.amount || 0),
-    0
-  );
-
-
-const currentReturnAllocations =
-  await CustomerReturnAllocation.find({
-    company_id: companyId,
-    sale_id: sale._id,
-  })
-    .session(session)
-    .lean();
-
-const currentAlreadyReturned = currentReturnAllocations.reduce(
-  (total, allocation) =>
-    total + Number(allocation.amount || 0),
-  0
-);
-
-currentRemaining = Math.max(
-  0,
-  Math.round(
-    (
-      Number(sale.total_amount || 0) -
-      currentAlreadyPaid -
-      currentAlreadyReturned
-    ) * 100
-  ) / 100
-);
-
-
-
-/* 5A. Validate against CUSTOMER total outstanding */
-
-if (sale && currentRemaining <= 0) {
-  return res.status(400).json({
-    success: false,
-    message: "This invoice has no pending balance.",
-  });
-}
-
-
-}
-
-// --------------------------------
-// 6. CREDIT CUSTOMER
-// --------------------------------
-
-if (customer) {
-  const customerVersion = Number(
-    customer.account_version || 0
-  );
-
-  const customerVersionFilter = {
-    _id: customer._id,
-    company_id: companyId,
-    ...(customer.account_version == null
-      ? {
-          $or: [
-            { account_version: { $exists: false } },
-            { account_version: null },
-          ],
-        }
-      : { account_version: customerVersion }),
-  };
-
-  const customerVersionUpdate = await Customer.updateOne(
-    customerVersionFilter,
-    {
-      $inc: {
-        account_version: 1,
-      },
-    },
-    {
-      session,
-    }
-  );
-
-  if (customerVersionUpdate.modifiedCount !== 1) {
-    throw new Error(
-      "Customer account was updated by another transaction. Please try again."
-    );
-  }
-}
-
-// --------------------------------
-// 7. BUILD PAYMENT ALLOCATION PLAN
-// --------------------------------
-
-let remainingPayment = paymentAmount;
-
-const allocationPlan = [];
-
-
-// --------------------------------
-// 7A. CURRENT INVOICE FIRST
-// --------------------------------
-
-if (currentRemaining > 0 && remainingPayment > 0) {
-  const amountForCurrentSale = Math.min(
-    remainingPayment,
-    currentRemaining
-  );
-
-  allocationPlan.push({
-    sale_id: sale._id,
-    amount: amountForCurrentSale,
-  });
-
-  remainingPayment -= amountForCurrentSale;
-}
-
-
-
-
-
-// --------------------------------
-// 7C. PREVIOUS CUSTOMER INVOICES
-// OLDEST FIRST
-// --------------------------------
-
-if (
-  remainingPayment > 0 &&
-  customer &&
-  company.payment_mode === "CREDIT"
-) {
-const previousSales = await Sale.find({
-  company_id: companyId,
-  customer_id: customer._id,
-  ...(sale?._id
-    ? { _id: { $ne: sale._id } }
-    : {}),
-})
-  .session(session)
-  .sort({ invoice_date: 1, createdAt: 1, _id: 1 })
-  .lean();
-
-  for (const previousSale of previousSales) {
-    if (remainingPayment <= 0) break;
-
-    const previousAllocations =
-      await PaymentAllocation.find({
-        company_id: companyId,
-        sale_id: previousSale._id,
-      })
-        .session(session)
-        .lean();
-
-
-const previousPaid = previousAllocations.reduce(
-  (total, allocation) =>
-    total + Number(allocation.amount || 0),
-  0
-);
-
-const previousReturnAllocations =
-  await CustomerReturnAllocation.find({
-    company_id: companyId,
-    sale_id: previousSale._id,
-  })
-    .session(session)
-    .lean();
-
-const previousReturned = previousReturnAllocations.reduce(
-  (total, allocation) =>
-    total + Number(allocation.amount || 0),
-  0
-);
-
-const previousRemaining = Math.max(
-  0,
-  Math.round(
-    (
-      Number(previousSale.total_amount || 0) -
-      previousPaid -
-      previousReturned
-    ) * 100
-  ) / 100
-);
-
-
-    if (previousRemaining <= 0) continue;
-
-    const amountForPreviousSale = Math.min(
-      remainingPayment,
-      previousRemaining
-    );
-
-    allocationPlan.push({
-      sale_id: previousSale._id,
-      amount: amountForPreviousSale,
-    });
-
-    remainingPayment -= amountForPreviousSale;
-  }
-}
-
-
-// --------------------------------
-// 7B. OPENING BALANCE
-// --------------------------------
-
-let openingBalancePayment = 0;
-
-if (
-  remainingPayment > 0 &&
-  customer &&
-  company.payment_mode === "CREDIT"
-) {
-  const originalOpeningBalance = Number(
-    customer.opening_balance || 0
-  );
-
-  const openingBalancePayments = await CustomerLedger.find({
-    company_id: companyId,
-    customer_id: customer._id,
-    type: "PAYMENT",
-    sale_id: null,
-    description: "Payment against opening balance",
-  })
-    .session(session)
-    .lean();
-
-  const openingBalancePaid = openingBalancePayments.reduce(
-    (total, entry) =>
-      total + Number(entry.credit || 0),
-    0
-  );
-
-const remainingOpeningBalance = Math.max(
-  0,
-  Math.round(
-    (
-   originalOpeningBalance - openingBalancePaid
-    ) * 100
-  ) / 100
-);
-
-
-  openingBalancePayment = Math.min(
-    remainingPayment,
-    remainingOpeningBalance
-  );
-
-  remainingPayment -= openingBalancePayment;
-}
-
-let netOutstandingBeforePayment = null;
-
-    // --------------------------------
-    // 8. PAYMENT CANNOT EXCEED TOTAL
-    // --------------------------------
-
- 
-if (
-  customer &&
-  company.payment_mode === "CREDIT"
-) {
-  const allCustomerSales = await Sale.find({
-    company_id: companyId,
-    customer_id: customer._id,
-  })
-    .session(session)
-    .lean();
-
-  let totalInvoiceOutstanding = 0;
-
-  for (const customerSale of allCustomerSales) {
-    const allocations = await PaymentAllocation.find({
-      company_id: companyId,
-      sale_id: customerSale._id,
-    })
-      .session(session)
-      .lean();
-
-    const totalPaid = allocations.reduce(
-      (sum, allocation) =>
-        sum + Number(allocation.amount || 0),
-      0
-    );
-
- 
-const saleReturnAllocations =
-  await CustomerReturnAllocation.find({
-    company_id: companyId,
-    sale_id: customerSale._id,
-  })
-    .session(session)
-    .lean();
-
-const totalReturned = saleReturnAllocations.reduce(
-  (sum, allocation) =>
-    sum + Number(allocation.amount || 0),
-  0
-);
-
-totalInvoiceOutstanding += Math.max(
-  0,
-  Math.round(
-    (
-      Number(customerSale.total_amount || 0) -
-      totalPaid -
-      totalReturned
-    ) * 100
-  ) / 100
-);
-
-  }
-
-  const originalOpeningBalance = Number(
-    customer.opening_balance || 0
-  );
-
-  const openingBalancePayments = await CustomerLedger.find({
-    company_id: companyId,
-    customer_id: customer._id,
-    type: "PAYMENT",
-    sale_id: null,
-    description: "Payment against opening balance",
-  })
-    .session(session)
-    .lean();
-
-  const openingBalancePaid = openingBalancePayments.reduce(
-    (sum, entry) => sum + Number(entry.credit || 0),
-    0
-  );
-
-
-const remainingOpeningBalance = Math.max(
-  0,
-  Math.round(
-    (
-    originalOpeningBalance - openingBalancePaid
-    ) * 100
-  ) / 100
-);
-
-
-
-const netOutstanding = Math.max(
-  0,
-  Math.round(
-    (
-      remainingOpeningBalance +
-      totalInvoiceOutstanding
-    ) * 100
-  ) / 100
-);
-
-  netOutstandingBeforePayment = netOutstanding;
-
-  if (paymentAmount > netOutstanding + 0.000001) {
-    return res.status(400).json({
-      success: false,
-      message: "Payment cannot exceed total outstanding amount after returns",
-    });
-  }
-}
-
-if (remainingPayment > 0.000001) {
-  return res.status(400).json({
-    success: false,
-    message: "Payment cannot exceed total outstanding amount",
-  });
-}
-
-    // --------------------------------
-    // 9. CREATE PAYMENT
-    // --------------------------------
-
-const [payment] = await Payment.create(
-  [{
-    company_id: companyId,
-    customer_id: customer?._id || null,
-    amount: paymentAmount,
-    payment_method,
-
-payment_date: payment_date || new Date().toISOString().slice(0, 10),
-
-    reference_no: String(reference_no || "").trim(),
-    remarks: String(remarks || "").trim(),
-    received_by: userId,
-  }],
-  { session }
-);
-    // --------------------------------
-    // 10. CREATE SALE ALLOCATIONS
-    // --------------------------------
-
-    const createdAllocations = [];
-
-    for (const allocation of allocationPlan) {
-const [createdAllocation] = await PaymentAllocation.create(
-  [{
-    company_id: companyId,
-    payment_id: payment._id,
-    sale_id: allocation.sale_id,
-    amount: allocation.amount,
-  }],
-  { session }
-);
-
-      createdAllocations.push(createdAllocation);
+      if (!customer) return fail(404, "Customer not found");
     }
 
+    // Full payment rules (rounded, so 100.30000000000001 equals 100.3)
+    if (sale && r2(paymentAmount) < r2(sale.total_amount)) {
+      if (company.payment_mode === "NON_CREDIT") {
+        return fail(400, "Full payment is required for NON_CREDIT mode");
+      }
+      if (company.payment_mode === "CREDIT" && !sale.customer_id) {
+        return fail(400, "Walk-in sale must be paid in full");
+      }
+    }
 
-    
-    // --------------------------------
-    // 10A. UPDATE STATUS OF EVERY AFFECTED INVOICE
-    // --------------------------------
+    const isCredit = !!customer && company.payment_mode === "CREDIT";
 
-    const affectedSaleIds = [
-      ...new Set(
-        allocationPlan.map((item) => String(item.sale_id))
-      ),
-    ];
-
-    for (const affectedSaleId of affectedSaleIds) {
-      const affectedSale = await Sale.findOne({
-        _id: affectedSaleId,
-        company_id: companyId,
-      })
-        .session(session);
-
-      if (!affectedSale) continue;
-
-      // Calculate total payments allocated to this invoice
-      const saleAllocations = await PaymentAllocation.find({
-        company_id: companyId,
-        sale_id: affectedSale._id,
-      })
-        .session(session)
-        .lean();
-
-      const totalPaid = saleAllocations.reduce(
-        (sum, allocation) =>
-          sum + Number(allocation.amount || 0),
-        0
-      );
-
-      // Include returns allocated to this invoice
-      const saleReturnAllocations =
-        await CustomerReturnAllocation.find({
+    // Other invoices of this customer, oldest first
+    const otherSales = isCredit
+      ? await Sale.find({
           company_id: companyId,
-          sale_id: affectedSale._id,
+          customer_id: customer._id,
+          ...(sale ? { _id: { $ne: sale._id } } : {}),
         })
+          .select("_id total_amount")
+          .sort({ invoice_date: 1, createdAt: 1, _id: 1 })
           .session(session)
-          .lean();
+          .lean()
+      : [];
 
-      const totalReturned = saleReturnAllocations.reduce(
-        (sum, allocation) =>
-          sum + Number(allocation.amount || 0),
-        0
-      );
+    const saleIds = [...(sale ? [sale._id] : []), ...otherSales.map((s) => s._id)];
+    const allocationFilter = { company_id: companyId, sale_id: { $in: saleIds } };
 
-      const balance = Math.max(
-        0,
-        Math.round(
-          (
-            Number(affectedSale.total_amount || 0) -
-            totalPaid -
-            totalReturned
-          ) * 100
-        ) / 100
-      );
+    const paidRows = await PaymentAllocation.find(allocationFilter)
+      .select("sale_id amount")
+      .session(session)
+      .lean();
+    const returnRows = await CustomerReturnAllocation.find(allocationFilter)
+      .select("sale_id amount")
+      .session(session)
+      .lean();
 
-  let invoiceStatus = "UNPAID";
+    const sumBySale = (rows) => {
+      const map = new Map();
+      for (const row of rows) {
+        const key = String(row.sale_id);
+        map.set(key, (map.get(key) || 0) + Number(row.amount || 0));
+      }
+      return map;
+    };
+    const paidMap = sumBySale(paidRows);
+    const returnMap = sumBySale(returnRows);
+    const paidOf = (s) => paidMap.get(String(s._id)) || 0;
+    const returnedOf = (s) => returnMap.get(String(s._id)) || 0;
+    const balanceOf = (s) =>
+      Math.max(0, r2(Number(s.total_amount || 0) - paidOf(s) - returnedOf(s)));
 
-if (balance <= 0.009) {
-  invoiceStatus = "PAID";
-} else if (totalPaid > 0 || totalReturned > 0) {
-  invoiceStatus = "PARTIAL";
-}
+    let openingRemaining = 0;
+    if (isCredit) {
+      const openingPayments = await CustomerLedger.find({
+        company_id: companyId,
+        customer_id: customer._id,
+        type: "PAYMENT",
+        sale_id: null,
+        description: "Payment against opening balance",
+      })
+        .select("credit")
+        .session(session)
+        .lean();
 
-      // Persist invoice payment details in MongoDB
-      await Sale.updateOne(
+      const openingPaid = openingPayments.reduce((t, e) => t + Number(e.credit || 0), 0);
+      openingRemaining = Math.max(0, r2(Number(customer.opening_balance || 0) - openingPaid));
+    }
+
+    const previousOutstanding = isCredit
+      ? r2(openingRemaining + otherSales.reduce((t, s) => t + balanceOf(s), 0))
+      : 0;
+
+    const currentRemaining = sale ? balanceOf(sale) : 0;
+    if (sale && currentRemaining <= 0) {
+      return fail(400, "This invoice has no pending balance.");
+    }
+
+    // Stop two payments for one customer from overlapping
+    if (customer) {
+      const update = await Customer.updateOne(
         {
-          _id: affectedSale._id,
+          _id: customer._id,
           company_id: companyId,
+          ...(customer.account_version == null
+            ? { $or: [{ account_version: { $exists: false } }, { account_version: null }] }
+            : { account_version: Number(customer.account_version) }),
         },
-        {
-          $set: {
-            paid_amount: Math.round(totalPaid * 100) / 100,
-            balance_amount: balance,
-            status: invoiceStatus,
-          },
-        },
+        { $inc: { account_version: 1 } },
+        { session }
+      );
+      if (update.modifiedCount !== 1) {
+        throw new Error("Customer account was updated by another transaction. Please try again.");
+      }
+    }
+
+    // Allocation: current invoice, then oldest invoices, then opening balance
+    let remaining = r2(paymentAmount);
+    const plan = [];
+
+    for (const s of [...(sale ? [sale] : []), ...otherSales]) {
+      if (remaining <= 0) break;
+      const part = Math.min(remaining, balanceOf(s));
+      if (part <= 0) continue;
+      plan.push({ sale: s, sale_id: s._id, amount: r2(part) });
+      remaining = r2(remaining - part);
+    }
+
+    const openingBalancePayment = r2(Math.min(remaining, openingRemaining));
+    remaining = r2(remaining - openingBalancePayment);
+
+    const netOutstanding = isCredit ? r2(previousOutstanding + currentRemaining) : 0;
+
+    if (isCredit && paymentAmount > netOutstanding + 0.009) {
+      return fail(400, "Payment cannot exceed total outstanding amount after returns");
+    }
+    if (remaining > 0.009) {
+      return fail(400, "Payment cannot exceed total outstanding amount");
+    }
+
+    const [payment] = await Payment.create(
+      [{
+        company_id: companyId,
+        customer_id: customer?._id || null,
+        amount: paymentAmount,
+        payment_method,
+        payment_date: payment_date || new Date().toISOString().slice(0, 10),
+        reference_no: String(reference_no || "").trim(),
+        remarks: String(remarks || "").trim(),
+        received_by: req.user._id,
+      }],
+      { session }
+    );
+
+    let createdAllocations = [];
+
+    if (plan.length) {
+      createdAllocations = await PaymentAllocation.create(
+        plan.map((p) => ({
+          company_id: companyId,
+          payment_id: payment._id,
+          sale_id: p.sale_id,
+          amount: p.amount,
+        })),
+        { session, ordered: true }
+      );
+
+      await Sale.bulkWrite(
+        plan.map((p) => {
+          const totalPaid = r2(paidOf(p.sale) + p.amount);
+          const balance = Math.max(
+            0,
+            r2(Number(p.sale.total_amount || 0) - totalPaid - returnedOf(p.sale))
+          );
+          return {
+            updateOne: {
+              filter: { _id: p.sale_id, company_id: companyId },
+              update: {
+                $set: {
+                  paid_amount: totalPaid,
+                  balance_amount: balance,
+                  status: balance <= 0.009 ? "PAID" : "PARTIAL",
+                },
+              },
+            },
+          };
+        }),
         { session }
       );
     }
 
+    if (isCredit) {
+      const entry = (saleId, credit, description) => ({
+        company_id: companyId,
+        customer_id: customer._id,
+        type: "PAYMENT",
+        sale_id: saleId,
+        payment_id: payment._id,
+        debit: 0,
+        credit,
+        description,
+        transaction_date: payment.payment_date,
+      });
 
-    // --------------------------------
-// 11. CREATE CUSTOMER PAYMENT LEDGER
-// --------------------------------
+      const entries = plan.map((p) => entry(p.sale_id, p.amount, "Payment against invoice"));
+      if (openingBalancePayment > 0) {
+        entries.push(entry(null, openingBalancePayment, "Payment against opening balance"));
+      }
+      if (entries.length) await CustomerLedger.create(entries, { session, ordered: true });
+    }
 
-if (customer && company.payment_mode === "CREDIT") {
-  // Payment applied to invoices
-  for (const allocation of allocationPlan) {
-  await CustomerLedger.create(
-  [{
-    company_id: companyId,
-    customer_id: customer._id,
-    type: "PAYMENT",
-    sale_id: allocation.sale_id,
-    payment_id: payment._id,
-    debit: 0,
-    credit: allocation.amount,
-    description: "Payment against invoice",
-    transaction_date: payment.payment_date,
-  }],
-  { session }
-);
-  }
+    const currentPart = sale
+      ? plan.find((p) => String(p.sale_id) === String(sale._id))?.amount || 0
+      : 0;
+    const newPaid = sale ? r2(paidOf(sale) + currentPart) : 0;
+    const newRemaining = sale
+      ? Math.max(0, r2(Number(sale.total_amount || 0) - newPaid - returnedOf(sale)))
+      : 0;
+    const invoiceAmount = Number(sale?.total_amount || 0);
 
-  // Payment applied to original opening balance
-if (openingBalancePayment > 0) {
-  await CustomerLedger.create(
-    [{
-      company_id: companyId,
-      customer_id: customer._id,
-      type: "PAYMENT",
-      sale_id: null,
-      payment_id: payment._id,
-      debit: 0,
-      credit: openingBalancePayment,
-      description: "Payment against opening balance",
-      transaction_date: payment.payment_date,
-    }],
-    { session }
-  );
-}
-  
-}
+    await session.commitTransaction();
 
-// --------------------------------
-// 12. CURRENT SALE NEW BALANCE
-// --------------------------------
-
-let currentPaymentAmount = 0;
-let newPaidAmount = 0;
-let newRemainingAmount = 0;
-let status = "ALLOCATED";
-
-if (sale) {
-  const currentPaymentAllocation =
-    allocationPlan.find(
-      (item) =>
-        String(item.sale_id) === String(sale._id)
-    );
-
-  currentPaymentAmount =
-    Number(currentPaymentAllocation?.amount || 0);
-
-
-    newPaidAmount = Math.round(
-  (Number(currentAlreadyPaid || 0) + currentPaymentAmount) * 100
-) / 100;
-
-
-const currentReturnAllocationsAfterPayment =
-  await CustomerReturnAllocation.find({
-    company_id: companyId,
-    sale_id: sale._id,
-  })
-    .session(session)
-    .lean();
-
-const currentReturnedAfterPayment =
-  currentReturnAllocationsAfterPayment.reduce(
-    (total, allocation) =>
-      total + Number(allocation.amount || 0),
-    0
-  );
-
-
-
-newRemainingAmount = Math.max(
-  0,
-  Math.round(
-    (
-      Number(sale.total_amount || 0) -
-      newPaidAmount -
-      currentReturnedAfterPayment
-    ) * 100
-  ) / 100
-);
-
-
-  status = "UNPAID";
-
-  if (newRemainingAmount === 0) {
-    status = "PAID";
-  } else if (newPaidAmount > 0) {
-    status = "PARTIAL";
-  }
-}
-
-   // --------------------------------
-// 13. RESPONSE
-// --------------------------------
-
-await session.commitTransaction();
-transactionStarted = false;
-
-return res.status(201).json({
-  success: true,
-  message: "Payment recorded successfully",
-
-  data: {
-    payment_id: payment._id,
-
-    sale_id: sale?._id || null,
-
-    invoice_no: sale?.invoice_no || null,
-
-    customer_id: customer?._id || null,
-
-    payment_amount: paymentAmount,
-
-    current_invoice_paid: currentPaymentAmount,
-
-    previous_invoices_paid:
-      allocationPlan
-        .filter(
-          (item) =>
-            !sale ||
-            String(item.sale_id) !==
-              String(sale._id)
-        )
-        .reduce(
-          (total, item) =>
-            total + Number(item.amount || 0),
-          0
+    return res.status(201).json({
+      success: true,
+      message: "Payment recorded successfully",
+      data: {
+        payment_id: payment._id,
+        sale_id: sale?._id || null,
+        invoice_no: sale?.invoice_no || null,
+        customer_id: customer?._id || null,
+        payment_amount: paymentAmount,
+        current_invoice_paid: currentPart,
+        previous_invoices_paid: r2(
+          plan.reduce((t, p) => t + p.amount, 0) - currentPart
         ),
+        opening_balance_paid: openingBalancePayment,
+        invoice_amount: invoiceAmount,
+        previous_outstanding: previousOutstanding,
+        total_amount: r2(previousOutstanding + invoiceAmount),
+        total_paid: paymentAmount,
+        remaining_outstanding: Math.max(
+          0,
+          r2((isCredit ? netOutstanding : invoiceAmount) - paymentAmount)
+        ),
+        paid_amount: newPaid,
+        remaining_amount: newRemaining,
+        status: !sale
+          ? "ALLOCATED"
+          : newRemaining === 0 ? "PAID" : newPaid > 0 ? "PARTIAL" : "UNPAID",
+        allocations: createdAllocations.map((a) => ({
+          allocation_id: a._id,
+          sale_id: a.sale_id,
+          amount: a.amount,
+        })),
+      },
+    });
+  } catch (error) {
+    console.error("Create payment error:", error);
+    const conflict =
+      error?.hasErrorLabel?.("TransientTransactionError") || error?.code === 112;
 
-opening_balance_paid:
-  openingBalancePayment,
-
-// --------------------------------
-// RECEIPT ACCOUNT VALUES
-// --------------------------------
-
-invoice_amount:
-  Number(sale?.total_amount || 0),
-
-previous_outstanding:
-  previousOutstanding,
-
-total_amount:
-  previousOutstanding +
-  Number(sale?.total_amount || 0),
-
-total_paid:
-  paymentAmount,
-
-remaining_outstanding:
-  customer && company.payment_mode === "CREDIT"
-    ? Math.max(
-        0,
-        Number(
-          (
-            (netOutstandingBeforePayment ?? 0) -
-            paymentAmount
-          ).toFixed(2)
-        )
-      )
-    : Math.max(
-        0,
-        previousOutstanding +
-          Number(sale?.total_amount || 0) -
-          paymentAmount
-      ),
-
-paid_amount: newPaidAmount,
-
-remaining_amount: newRemainingAmount,
-
-status,
-
-    allocations: createdAllocations.map(
-      (allocation) => ({
-        allocation_id: allocation._id,
-        sale_id: allocation.sale_id,
-        amount: allocation.amount,
-      })
-    ),
-  },
-});
-
-} catch (error) {
-  console.error("❌ Create payment error:", error);
-
-  if (session && transactionStarted) {
-    try {
-      if (session.inTransaction()) {
-        await session.abortTransaction();
-      }
-    } catch (abortError) {
-      console.error("❌ Transaction abort error:", abortError);
-    }
-  }
-
-  const isTransientTransactionError =
-    error?.hasErrorLabel?.("TransientTransactionError") ||
-    error?.code === 112;
-
-  return res.status(isTransientTransactionError ? 409 : 500).json({
-    success: false,
-    message: isTransientTransactionError
-      ? "Payment could not be completed because another operation updated the account. Please verify the payment history before retrying."
-      : "Failed to create payment",
-    error: error.message,
-  });
-} finally {
-  if (session) {
-    try {
-      if (session.inTransaction()) {
-        await session.abortTransaction();
-      }
-    } catch (abortError) {
-      console.error("❌ Final transaction cleanup error:", abortError);
-    }
-
-    try {
+    return res.status(conflict ? 409 : 500).json({
+      success: false,
+      message: conflict
+        ? "Payment could not be completed because another operation updated the account. Please verify the payment history before retrying."
+        : "Failed to create payment",
+      error: error.message,
+    });
+  } finally {
+    if (session) {
+      if (session.inTransaction()) await session.abortTransaction().catch(() => {});
       await session.endSession();
-    } catch (sessionError) {
-      console.error("❌ Session end error:", sessionError);
     }
   }
-}
 };
 
 // ================= GET PAYMENTS =================

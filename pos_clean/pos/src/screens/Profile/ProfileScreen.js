@@ -25,7 +25,7 @@ import axios from "axios";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { COLORS, SPACING, RADIUS } from "../../components/Colors";
 
-const BASE_URL = "http://192.168.1.15:3001";
+const BASE_URL = "https://back.dlumebiz.com";
 
 // 🖨️ Existing native Bluetooth printer module
 const { BluetoothPrinter } = NativeModules;
@@ -48,6 +48,7 @@ const DEFAULT_PROFILE = {
   pincode: "",
   alt_mobile: "",
   subscription_days_left: 0,
+  allow_item_wise_discount: false,
 
   // UPI Payment Settings
   upi: {
@@ -82,6 +83,9 @@ const mapCompanyToProfile = (companyData, user) => {
 
     show_size: companyData.show_size !== false,
     show_bags_units: companyData.show_bags_units !== false,
+   allow_item_wise_discount:
+  companyData.allow_item_wise_discount === true,
+
 
     upi: {
   enabled: companyData.upi?.enabled ?? false,
@@ -253,6 +257,8 @@ console.log("URL:", `${BASE_URL}/api/companies/me`);
         receipt_size: draft.receipt_size || "58mm",
            show_size: draft.show_size !== false,
         show_bags_units: draft.show_bags_units !== false,
+        allow_item_wise_discount:
+  draft.allow_item_wise_discount === true,
         address: draft.address,
         area: draft.area,
         city: draft.city,
@@ -814,6 +820,18 @@ const requestBluetoothPermissions = async () => {
         thumbColor="#FFFFFF"
       />
     </View>
+    <View style={styles.upiToggleRow}>
+  <Text style={styles.upiToggleTitle}>Allow Item-wise Discount</Text>
+  <Switch
+    value={draft.allow_item_wise_discount === true}
+    onValueChange={(value) =>
+      updateField("allow_item_wise_discount", value)
+    }
+    disabled={!isEditing}
+    trackColor={{ false: COLORS.divider, true: COLORS.blue }}
+    thumbColor="#FFFFFF"
+  />
+</View>
   </View>
 </View>
 

@@ -4,7 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 const SALES_KEY = "sales_cache";
 const RECEIPTS_KEY = "receipts_cache";
 const CUSTOMER_KEY = "customers_cache";
-const VENDOR_KEY = "vendors_cache";
+const vendor_KEY = "vendors_cache";
 const PURCHASE_KEY = "purchase_cache";
 const PAYABLE_KEY = "payable_cache";
 const ITEM_KEY = "item_cache";
@@ -67,6 +67,6 @@ export const saveItemCache = (data) => save(ITEM_KEY, data);
 export const getItemCache = () => get(ITEM_KEY);
 export const clearItemCache = () => AsyncStorage.removeItem(ITEM_KEY);
 
-export const saveVendorsCache = (data) => save(VENDOR_KEY, data);
-export const getVendorsCache = () => get(VENDOR_KEY);
-export const clearVendorsCache = () => AsyncStorage.removeItem(VENDOR_KEY);
+export const savevendorsCache = (data) => save(vendor_KEY, data);
+export const getvendorsCache = () => get(vendor_KEY);
+export const clearvendorsCache = () => AsyncStorage.removeItem(vendor_KEY);

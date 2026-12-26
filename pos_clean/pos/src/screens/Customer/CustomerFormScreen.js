@@ -120,11 +120,14 @@ export default function CustomerFormScreen({
   onChange = () => {},
   onBack,
   onSave,
-  mode = "add",                 // "add" | "edit"
+  mode = "add",
   isActive = true,
-  onToggleActive,               // async () => void
+  onToggleActive,
+  party = "Customer",           // "Customer" | "vendor"
 }) {
-const isEdit = mode === "edit";
+  const isEdit = mode === "edit";
+  const partyLower = party.toLowerCase();
+  const usedIn = party === "vendor" ? "purchases" : "billing";
 
 const {
   name = "",
@@ -155,11 +158,12 @@ const {
 
   const handleToggleActive = () => {
     const goingInactive = isActive;
-    Alert.alert(
-      goingInactive ? "Mark as Inactive?" : "Reactivate Customer?",
-      goingInactive
-        ? "This customer will be hidden from the customer list and billing. Their ledger and balance are kept."
-        : "This customer will appear in the customer list and billing again.",
+Alert.alert(
+  goingInactive ? "Mark as Inactive?" : `Reactivate ${party}?`,
+  goingInactive
+    ? `This ${partyLower} will be hidden from the ${partyLower} list and ${usedIn}. Their ledger and balance are kept.`
+    : `This ${partyLower} will appear in the ${partyLower} list and ${usedIn} again.`,
+
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -212,7 +216,7 @@ const {
         >
           <Ionicons name="arrow-back" size={24} color={COLORS.textOnDark} />
         </Pressable>
-        <Text style={styles.headerTitle}>{isEdit ? "Edit Customer" : "Add Customer"}</Text>
+   <Text style={styles.headerTitle}>{isEdit ? `Edit ${party}` : `Add ${party}`}</Text>
       <HeaderButton
   title="Save"
   onPress={handleSave}
@@ -239,7 +243,7 @@ const {
             <Text style={styles.sectionTitle}>Personal Details</Text>
 
             <FormField
-              label="Customer Name"
+              label={`${party} Name`}
               required
               value={name}
               onChangeText={(t) => onChange("name", t)}
@@ -270,7 +274,7 @@ const {
               label="E-mail"
               value={email}
               onChangeText={(t) => onChange("email", t)}
-              placeholder="e.g. customername@domain.com"
+              placeholder={`e.g. ${partyLower}name@domain.com`}
               keyboardType="email-address"
             />
 
@@ -331,9 +335,9 @@ const {
         <Text style={styles.sectionTitle}>Status</Text>
 
         <Text style={styles.statusHint}>
-          {isActive
-            ? "Inactive customers are hidden from the list and billing. Their ledger is kept."
-            : "This customer is currently inactive."}
+         {isActive
+  ? `Inactive ${partyLower}s are hidden from the list and ${usedIn}. Their ledger is kept.`
+  : `This ${partyLower} is currently inactive.`}
         </Text>
 
         <Pressable
@@ -351,7 +355,7 @@ const {
               { color: isActive ? COLORS.danger : COLORS.blue },
             ]}
           >
-            {toggling ? "Please wait..." : isActive ? "MARK AS INACTIVE" : "REACTIVATE CUSTOMER"}
+          {toggling ? "Please wait..." : isActive ? "MARK AS INACTIVE" : `REACTIVATE ${party.toUpperCase()}`}
           </Text>
         </Pressable>
       </View>

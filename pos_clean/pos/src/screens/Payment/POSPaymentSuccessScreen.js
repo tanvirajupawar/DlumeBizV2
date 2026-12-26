@@ -47,7 +47,10 @@ const {
   saleCompleted = null,
   receipt = null,
   isInvoiceUpdated = false,
+  openNav,                    // add
 } = route.params || {};
+
+const isPurchase = openNav === "purchases";   // add
 
   // ── Print state ──────────────────────────────────────────────────────────
   // idle -> printing -> done | error. Tapping again from "done" or "error"
@@ -80,10 +83,11 @@ const {
       routes: [
         {
           name: "POS",
-          params: {
-            clearCart: true,
-            saleCompleted,
-          },
+      params: {
+  clearCart: true,
+  saleCompleted,
+  openNav,                  
+},
         },
       ],
     });
@@ -149,10 +153,10 @@ const handleShareReceipt = async () => {
   }
 
   if (!/^[6-9]\d{9}$/.test(customerPhone)) {
-    Alert.alert(
-      "Invalid Customer Mobile Number",
-      "Please add a valid 10-digit customer mobile number."
-    );
+Alert.alert(
+  isPurchase ? "Invalid Vendor Mobile Number" : "Invalid Customer Mobile Number",
+  `Please add a valid 10-digit ${isPurchase ? "vendor" : "customer"} mobile number.`
+);
     return;
   }
 
@@ -217,7 +221,7 @@ const safeInvoiceNo = safeFilePart(
 );
 
 const fileName =
-  `${safeCompanyName}_${safeCustomerName}_Sales_Receipt_${safeInvoiceNo}.pdf`;
+  `${safeCompanyName}_${safeCustomerName}_${isPurchase ? "Purchase" : "Sales"}_Receipt_${safeInvoiceNo}.pdf`;
 
 const namedPdfUri = `${FileSystem.cacheDirectory}${fileName}`;
 
@@ -255,8 +259,8 @@ console.log("WHATSAPP SHARE DETAILS:", {
 });
 
 const shareResult = await Share.open({
-  title: "Customer Receipt",
-  message: "Thank you for shopping with us!",
+title: isPurchase ? "Purchase Receipt" : "Customer Receipt",
+message: isPurchase ? "Purchase details attached." : "Thank you for shopping with us!",
   url: namedPdfUri,
   type: "application/pdf",
   filename: fileName,

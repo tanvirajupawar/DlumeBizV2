@@ -7,13 +7,14 @@ import {
   TextInput,
   Pressable,
   StyleSheet,
-  SafeAreaView,
   KeyboardAvoidingView,
   ScrollView,
   Platform,
 } from "react-native";
 import { COLORS, SPACING, RADIUS } from "./Colors";
 import { useAuth } from "../context/AuthContext";
+import { getLineDiscount } from "../utils/itemDiscount";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 /**
  * Full-screen modal matching Zoho's "Manage Cart Item":
@@ -45,9 +46,14 @@ export default function ManageCartItemModal({
   onClose,
   onApply,
   isCalculatorMode = false,
+  isReturnMode = false,
 }) {
   const { company } = useAuth();
 const showBags = company?.show_bags_units !== false;
+const allowDiscount =
+  company?.allow_item_wise_discount === true && !isReturnMode;
+const [discountType, setDiscountType] = useState("amount");
+const [discountValue, setDiscountValue] = useState("");
 const [bags, setBags] = useState("0");
 const [units, setUnits] = useState("0");
 const [qty, setQty] = useState("1");
@@ -63,12 +69,15 @@ useEffect(() => {
         : Number(item.qty) || Number(item.units_per_bag) || 1
     )
   );
+  setDiscountType(item.discount_type || "amount");
+setDiscountValue(item.discount_value ? String(item.discount_value) : "");
   setQty(String(item.qty ?? 1));
   setPrice(String(item.price ?? 0));
   setDescription(item.description ?? item.note ?? "");
 }, [visible, item?.id, showBags]);
 
   if (!item) return null;
+  const itemName = item.name || item.product || item.product_name || "Item";
 
 const stepValue = (setter, delta) => {
   setter((value) => {
@@ -77,31 +86,40 @@ const stepValue = (setter, delta) => {
   });
 };
 
-const handleApply = () => {
-  if (isCalculatorMode) {
-    onApply?.({
-      qty: parseFloat(qty) || 0,
-      bags: null,
-      units: null,
-      price: parseFloat(price) || 0,
-      description,
-    });
-    return;
-  }
+// Live preview, using the values currently typed in the modal
+const previewQty = isCalculatorMode
+  ? parseFloat(qty) || 0
+  : showBags
+    ? (parseFloat(bags) || 0) * (parseFloat(units) || 0)
+    : parseFloat(units) || 0;
 
-const updatedBags = showBags ? parseFloat(bags) || 0 : 0;
-const updatedUnits = parseFloat(units) || 0;
+const preview = {
+  qty: previewQty,
+  price: parseFloat(price) || 0,
+  discount_type: discountType,
+  discount_value: parseFloat(discountValue) || 0,
+};
+const previewGross = preview.qty * preview.price;
+const previewDiscount = getLineDiscount(preview);
+
+const handleApply = () => {
+  const discountFields = allowDiscount
+    ? { discount_type: discountType, discount_value: preview.discount_value }
+    : {};
 
   onApply?.({
-    bags: updatedBags,
-    units: updatedUnits,
-   qty: showBags ? updatedBags * updatedUnits : updatedUnits,
-    price: parseFloat(price) || 0,
+    bags: isCalculatorMode ? null : showBags ? parseFloat(bags) || 0 : 0,
+    units: isCalculatorMode ? null : parseFloat(units) || 0,
+    qty: previewQty,
+    price: preview.price,
     description,
+    ...discountFields,
   });
-};
-  const initial = item.name?.trim()?.charAt(0)?.toUpperCase() || "?";
 
+
+
+};
+const initial = itemName.trim().charAt(0).toUpperCase() || "?";
   return (
     <Modal
       visible={visible}
@@ -109,18 +127,22 @@ const updatedUnits = parseFloat(units) || 0;
       onRequestClose={onClose}
       testID="manage-cart-item-modal"
     >
-      <SafeAreaView style={styles.safe} testID="manage-cart-safe-area">
+    <SafeAreaView
+  style={styles.safe}
+  edges={["top", "bottom"]}
+  testID="manage-cart-safe-area"
+>
         <View style={styles.header}>
           <Text style={styles.headerTitle} numberOfLines={1}>
             Manage Cart Item
           </Text>
-        </View>
+            </View>
 
-        <KeyboardAvoidingView
-          style={{ flex: 1 }}
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 24}
-        >
+     <KeyboardAvoidingView
+  style={{ flex: 1, backgroundColor: COLORS.card }}
+  behavior="padding"
+  keyboardVerticalOffset={0}
+>
           <ScrollView
             style={{ flex: 1 }}
             contentContainerStyle={styles.scrollContent}
@@ -133,7 +155,7 @@ const updatedUnits = parseFloat(units) || 0;
                   <View style={styles.avatar}>
                     <Text style={styles.avatarText}>{initial}</Text>
                   </View>
-                  <Text style={styles.itemName}>{item.name}</Text>
+                 <Text style={styles.itemName}>{itemName}</Text>
                 </View>
               </View>
             </View>
@@ -236,18 +258,56 @@ const updatedUnits = parseFloat(units) || 0;
   </View>
 )}
 
-            <Text style={[styles.label, { marginTop: SPACING.xl }]}>
-  {isCalculatorMode ? "Rate (₹)" : "Price (₹)"}
-</Text>
-              <TextInput
-  style={styles.underlineInput}
-  value={price}
-  onChangeText={(text) => {
-    const cleaned = text.replace(/[^0-9.]/g, "");
-    setPrice(cleaned);
-  }}
-  keyboardType="numeric"
-/>
+                             {/* PRICE */}
+                <Text style={[styles.label, { marginTop: SPACING.xl }]}>
+                  {isCalculatorMode ? "Rate (₹)" : "Price (₹)"}
+                </Text>
+                <TextInput
+                  style={styles.underlineInput}
+                  value={price}
+                  onChangeText={(text) => setPrice(text.replace(/[^0-9.]/g, ""))}
+                  keyboardType="numeric"
+                />
+
+                {/* DISCOUNT */}
+                {allowDiscount && (
+                  <View style={{ marginTop: SPACING.xl }}>
+                    <Text style={styles.label}>Discount</Text>
+                    <View style={styles.discountRow}>
+                      {[["amount", "₹"], ["percent", "%"]].map(([type, symbol]) => (
+                        <Pressable
+                          key={type}
+                          onPress={() => {
+                            setDiscountType(type);
+                            setDiscountValue("");
+                          }}
+                          style={[styles.typeBtn, discountType === type && styles.typeBtnActive]}
+                        >
+                          <Text style={[styles.typeText, discountType === type && styles.typeTextActive]}>
+                            {symbol}
+                          </Text>
+                        </Pressable>
+                      ))}
+                      <TextInput
+                        style={[styles.underlineInput, { flex: 1 }]}
+                        value={discountValue}
+                        onChangeText={(text) => {
+                          const cleaned = text.replace(/[^0-9.]/g, "");
+                          const tooHigh = discountType === "percent" && Number(cleaned) > 100;
+                          setDiscountValue(tooHigh ? "100" : cleaned);
+                        }}
+                        keyboardType="numeric"
+                        placeholder="0"
+                        placeholderTextColor={COLORS.textMuted}
+                      />
+                    </View>
+
+                    <Text style={styles.discountSummary}>
+                      ₹{previewGross.toFixed(2)} − ₹{previewDiscount.toFixed(2)} = ₹
+                      {(previewGross - previewDiscount).toFixed(2)}
+                    </Text>
+                  </View>
+                )}
 
                 <Text style={[styles.label, { marginTop: SPACING.xl }]}>
                   Description
@@ -300,7 +360,7 @@ const updatedUnits = parseFloat(units) || 0;
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: COLORS.card,
+    backgroundColor: "#242E43",
   },
   header: {
     alignItems: "center",
@@ -485,5 +545,24 @@ counterInput: {
   color: COLORS.textPrimary,
   textAlign: "center",
   paddingHorizontal: 2,
+},
+discountRow: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
+typeBtn: {
+  width: 52,
+  height: 44,
+  borderRadius: RADIUS.md,
+  borderWidth: 1,
+  borderColor: COLORS.primary,
+  alignItems: "center",
+  justifyContent: "center",
+},
+typeBtnActive: { backgroundColor: COLORS.primary },
+typeText: { fontSize: 19, fontWeight: "700", color: COLORS.primary },
+typeTextActive: { color: "#FFFFFF" },
+discountSummary: {
+  marginTop: SPACING.sm,
+  fontSize: 16,
+  color: COLORS.textMuted,
+  textAlign: "right",
 },
 });

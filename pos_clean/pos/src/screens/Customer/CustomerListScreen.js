@@ -74,6 +74,7 @@ export default function CustomerListScreen({
   searchValue = "",
   onOpenInactiveCustomers,
   outstandingRefreshKey = 0,
+   vendorMode = false, 
 }) {
 const search = searchValue;
 const [summaryCustomer, setSummaryCustomer] = useState(null);
@@ -83,6 +84,7 @@ const [outstandingById, setOutstandingById] = useState({});
 
 // Fetch all customer outstanding balances in ONE API request
 useEffect(() => {
+    if (vendorMode) return; 
   let active = true;
 
   const loadCustomerOutstanding = async () => {
@@ -121,7 +123,7 @@ useEffect(() => {
   return () => {
     active = false;
   };
-}, [outstandingRefreshKey]);
+}, [outstandingRefreshKey, vendorMode]);
 
   const handleSelectRange = (range) => {
     const customer = summaryCustomer;
@@ -196,15 +198,14 @@ const customerKey = String(
   ""
 );
 
-const hasOutstanding = Object.prototype.hasOwnProperty.call(
-  outstandingById,
-  customerKey
-);
-
-const outstanding = outstandingById[customerKey];
+const outstanding = vendorMode
+  ? item.outstanding ?? item.remaining_outstanding
+  : outstandingById[customerKey];
+const hasOutstanding = outstanding !== undefined && outstanding !== null;
 
     return (
       <Pressable
+        disabled={vendorMode} 
         onPress={() => onCustomerPress?.(item)}
         style={({ pressed }) => [
           styles.tr,
@@ -263,38 +264,36 @@ const outstanding = outstandingById[customerKey];
           style={[
             styles.tdMoney,
             styles.colOutstanding,
-            inactive
-              ? styles.mutedText
-              : outstanding > 0 && styles.tdDue,
+            inactive ? styles.mutedText : outstanding > 0 && styles.tdDue,
           ]}
           numberOfLines={1}
         >
-     {hasOutstanding ? (
-  money(outstanding)
-) : (
-  <ActivityIndicator
-    size="small"
-    color={COLORS.blue}
-  />
-)}
+          {hasOutstanding ? (
+            money(outstanding)
+          ) : vendorMode ? (
+            "—"
+          ) : (
+            <ActivityIndicator size="small" color={COLORS.blue} />
+          )}
         </Text>
 
         <View style={styles.colActions}>
           <Pressable
+            disabled={vendorMode}
             onPress={(event) => {
               event.stopPropagation?.();
               setSummaryCustomer(item);
             }}
             style={({ pressed }) => [
               styles.printButton,
-              inactive && styles.printButtonInactive,
+              (inactive || vendorMode) && styles.printButtonInactive,
               pressed && styles.buttonPressed,
             ]}
           >
             <Text
               style={[
                 styles.printButtonText,
-                inactive && styles.buttonTextInactive,
+                (inactive || vendorMode) && styles.buttonTextInactive,
               ]}
             >
               PRINT
@@ -302,21 +301,21 @@ const outstanding = outstandingById[customerKey];
           </Pressable>
 
           <Pressable
-            disabled={inactive}
+            disabled={inactive || vendorMode}
             onPress={(event) => {
               event.stopPropagation?.();
               onPayPress?.(item);
             }}
             style={({ pressed }) => [
               styles.payButton,
-              inactive && styles.payButtonInactive,
-              pressed && !inactive && styles.buttonPressed,
+              (inactive || vendorMode) && styles.payButtonInactive,
+              pressed && styles.buttonPressed,
             ]}
           >
             <Text
               style={[
                 styles.payButtonText,
-                inactive && styles.buttonTextInactive,
+                (inactive || vendorMode) && styles.buttonTextInactive,
               ]}
             >
               PAY
@@ -341,12 +340,14 @@ const outstanding = outstandingById[customerKey];
 <Text style={[styles.th, styles.colCompany]}>Company</Text>
 <Text style={[styles.th, styles.colName]}>Name</Text>
 <Text style={[styles.th, styles.colPhone]}>Phone</Text>
-            <Text style={[styles.th, styles.colOutstanding]}>
-              Outstanding
-            </Text>
-            <View style={styles.colActions}>
-              <Text style={styles.th}>Action</Text>
-            </View>
+           
+                <Text style={[styles.th, styles.colOutstanding]}>
+                  Outstanding
+                </Text>
+                <View style={styles.colActions}>
+                  <Text style={styles.th}>Action</Text>
+                </View>
+         
           </View>
 
           {/* Customer Rows */}

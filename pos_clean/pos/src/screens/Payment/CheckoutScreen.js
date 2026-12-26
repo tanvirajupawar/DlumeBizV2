@@ -1,5 +1,4 @@
-import React, { useRef, useState } from "react";
-
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -17,253 +16,276 @@ import { useAuth } from "../../context/AuthContext";
 import { createSale, updateSale } from "../../api/sale";
 import { createPayment } from "../../api/payment";
 import { buildReceipt } from "../../utils/buildReceipt";
+import { createPurchase } from "../../api/purchase";
 import { fetchAllCustomerOutstanding } from "../../api/customer";
 
 const THEME = "#242E43";
 const MAX_CONTENT_WIDTH = 720;
+const OUTSTANDING_TIMEOUT_MS = 1500;
 
 const PAYMENT_OPTIONS = [
   { id: "cash", title: "Cash", icon: "cash", mode: "Cash", api: "CASH" },
   { id: "upi", title: "UPI", icon: "qrcode-scan", mode: "UPI", api: "UPI" },
-   { id: "card", title: "Card", icon: "credit-card-outline", mode: "Card", api: "CARD" },
+  { id: "card", title: "Card", icon: "credit-card-outline", mode: "Card", api: "CARD" },
 ];
+
+const withTimeout = (promise, ms, fallback) =>
+  Promise.race([
+    promise,
+    new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
 
 export default function CheckoutScreen() {
   const navigation = useNavigation();
   const route = useRoute();
   const { user, company } = useAuth();
 
-const companyConfig = company || user?.company || {};
-const saleMode = String(companyConfig.pos_mode || "").toUpperCase();
+  const companyConfig = company || user?.company || {};
+  const saleMode = String(companyConfig.pos_mode || "").toUpperCase();
 
+  const {
+    cartItems = [],
+    customer = null,
+    subtotal = 0,
+    tax = 0,
+    discount = 0,
+    discountedGrandTotal = 0,
+    previousOutstanding = 0,
+    totalPayable = 0,
+    paymentAmount = 0,
+    transportationDetails = "",
+    saleDate = null,
+    editInvoiceId = null,
+    purchase = null,
+  } = route.params || {};
 
-const {
-  cartItems = [],
-  customer = null,
-  subtotal = 0,
-  tax = 0,
-  discount = 0,
-  discountedGrandTotal = 0,
-  previousOutstanding = 0,
-  totalPayable = 0,
-  paymentAmount = 0,
-  transportationDetails = "",
-  saleDate = null,
-  editInvoiceId = null,
-} = route.params || {};
-
-const isEditMode = !!editInvoiceId;
-console.log("✏️ CHECKOUT EDIT DEBUG:", {
-  editInvoiceId,
-  isEditMode,
-  saleMode,
-});
+  const isEditMode = !!editInvoiceId;
+  const customerId = customer?._id || customer?.id || null;
+  const fallbackOutstanding = Number(previousOutstanding) || 0;
 
   const [processingMethod, setProcessingMethod] = useState(null);
+  const busyRef = useRef(false); // blocks double taps instantly
+  const saleRef = useRef(null); // keeps the saved sale for payment retry
+  const outstandingRef = useRef(Promise.resolve(fallbackOutstanding));
 
-  // if the sale is created but the payment fails, a retry must not create a 2nd sale
-const saleRef = useRef(null);
-const receiptPreviousOutstandingRef = useRef(null);
+  // Load the customer's outstanding as soon as the screen opens
+  useEffect(() => {
+    if (purchase || isEditMode || !customerId) return;
 
-  const handleSelectPayment = async (option) => {
-    if (processingMethod) return;
+    outstandingRef.current = fetchAllCustomerOutstanding(true)
+      .then((res) => {
+        const row = (res?.data || []).find(
+          (r) =>
+            String(r.customer_id || r._id || r.id || "") === String(customerId)
+        );
+        return Number(row?.outstanding ?? fallbackOutstanding);
+      })
+      .catch(() => fallbackOutstanding);
+  }, []);
 
-    setProcessingMethod(option.id);
-    if (!["PRODUCT", "CALCULATOR"].includes(saleMode)) {
-  setProcessingMethod(null);
-  Alert.alert(
-    "Configuration Error",
-    "The company's POS mode is missing or invalid. Please reload your company details and try again."
-  );
-  return;
-}
+  const stopProcessing = () => {
+    busyRef.current = false;
+    setProcessingMethod(null);
+  };
 
-    let sale;
-let actualPaidAmount = 0;
-
+  const savePurchase = async (option) => {
     try {
-      if (!saleRef.current) {
-        const customerId = customer?._id || customer?.id || null;
+      const paid = Number(paymentAmount) || 0;
+      const saved = await createPurchase({
+        ...purchase,
+        discount_amount: discount,
+        amount_paid: paid,
+        payment_method: option.id,
+      });
 
-        // Fetch the customer's actual previous outstanding from backend
-// BEFORE creating this invoice.
-if (receiptPreviousOutstandingRef.current === null) {
-  if (!isEditMode && customerId) {
-    try {
-      const outstandingResponse = await fetchAllCustomerOutstanding(true);
-
-      const outstandingRows = outstandingResponse?.data || [];
-
-      const customerOutstanding = outstandingRows.find(
-        (item) =>
-          String(
-            item.customer_id || item._id || item.id || ""
-          ) === String(customerId)
+      navigation.replace("POSPaymentSuccess", {
+        openNav: "purchases",
+        saleCompleted: saved,
+        amount: paid,
+        paymentMethod: option.id,
+        receipt: {
+          ...buildReceipt({
+            company,
+            user,
+            customer,
+            cartItems,
+            saleDate,
+            subtotal,
+            tax,
+            sale: {
+              ...saved,
+              invoice_no: saved.purchase_no,
+              invoice_date: saved.purchase_date,
+            },
+            paymentMode: option.mode,
+            discountValue: discount,
+            invoiceAmount: discountedGrandTotal,
+            previousOutstanding,
+            totalPayable,
+            amountPaid: paid,
+          }),
+          customerPhone: customer?.contact_no_1 || "",
+        },
+      });
+    } catch (err) {
+      stopProcessing();
+      Alert.alert(
+        "Unable to save purchase",
+        err?.response?.data?.message || err.message
       );
-
-      receiptPreviousOutstandingRef.current = Number(
-        customerOutstanding?.outstanding ?? previousOutstanding ?? 0
-      );
-
-      console.log(
-        "✅ BACKEND PREVIOUS OUTSTANDING:",
-        receiptPreviousOutstandingRef.current
-      );
-    } catch (error) {
-      console.log(
-        "❌ PREVIOUS OUTSTANDING FETCH ERROR:",
-        error?.response?.data || error?.message
-      );
-
-      throw error;
     }
-  } else {
-    // Keep the existing value for invoice edits or when no customer is selected.
-    receiptPreviousOutstandingRef.current =
-      Number(previousOutstanding) || 0;
-  }
-}
+  };
 
+  const buildSalePayload = () => ({
+    customer_id: customerId,
+    source: "POS",
+    sale_mode: saleMode,
+    invoice_date: saleDate || new Date().toLocaleDateString("en-CA"),
+    subtotal: Number(subtotal) || 0,
+    discount_amount: Number(discount) || 0,
+    total_amount: Number(discountedGrandTotal) || 0,
+    transportation_details: transportationDetails,
+    items: cartItems.map((item) => {
+      const qty = Number(item.qty) || 0;
+      const rate = Number(
+        item.price ?? item.salePrice ?? item.mrp ?? item.rate ?? 0
+      );
 
-const payload = {
-  customer_id: customerId,
-  source: "POS",
-  sale_mode: saleMode,
-
-invoice_date: saleDate || new Date().toLocaleDateString("en-CA"),
-  subtotal: Number(subtotal) || 0,
-
-          discount_amount: Number(discount) || 0,
-          total_amount: Number(discountedGrandTotal) || 0,
-          transportation_details: transportationDetails,
-
-items: cartItems.map((item) => ({
-  ...(saleMode === "PRODUCT"
-    ? { product_id: item._id || item.id || item.product_id }
-    : {}),
-  product_name: item.product || item.name || item.product_name || "",
-  description: item.description || "",
-  qty: Number(item.qty) || 0,
-  rate: Number(item.price ?? item.salePrice ?? item.mrp ?? item.rate ?? 0),
-  amount:
-    (Number(item.qty) || 0) *
-    Number(item.price ?? item.salePrice ?? item.mrp ?? item.rate ?? 0),
-  unit: item.unit || "PCS",
-  hsn: item.hsn || "",
-  gst_rate: 0,
-
-  // Preserve bag information for the backend
-  bags: Number(item.bags) || 0,
-  units_per_bag: Number(item.units_per_bag) || 0,
-})),
-
-        };
-
-        console.log("📅 SELECTED SALE DATE:", saleDate);
-console.log("📅 DATE SENT TO BACKEND:", payload.invoice_date);
-console.log("📦 FULL SALE PAYLOAD:", JSON.stringify(payload, null, 2));
-
-console.log("🚀 SALE API:", {
-  action: isEditMode ? "UPDATE SALE" : "CREATE SALE",
-  editInvoiceId,
-});
-
-console.log("🟡 CHECKOUT SUBMIT STARTED");
-console.log("🟡 IS EDIT MODE:", isEditMode);
-console.log("🟡 EDIT INVOICE ID:", editInvoiceId);
-console.log("🟡 PAYLOAD:", JSON.stringify(payload, null, 2));
-
-let response;
-
-if (isEditMode) {
-  console.log("🟠 CALLING updateSale API");
-
-  response = await updateSale(editInvoiceId, payload);
-
-  console.log("🟢 updateSale RESPONSE:", JSON.stringify(response, null, 2));
-} else {
-  console.log("🟠 CALLING createSale API");
-
-  response = await createSale(payload);
-
-  console.log("🟢 createSale RESPONSE:", JSON.stringify(response, null, 2));
-}
-
-saleRef.current = response.data || response;
-      }
-sale = saleRef.current;
-
-if (!isEditMode) {
-  const paymentDate =
-    saleDate ||
-    sale.invoice_date ||
-    new Date().toISOString().slice(0, 10);
-
-  console.log("📅 PAYMENT DATE SENT TO BACKEND:", paymentDate);
-
-  const paymentResponse = await createPayment({
-    sale_id: sale.sale_id || sale._id,
-    amount: Number(paymentAmount) || 0,
-    payment_method: option.api,
-    payment_date: paymentDate,
+      return {
+        ...(saleMode === "PRODUCT"
+          ? { product_id: item._id || item.id || item.product_id }
+          : {}),
+        product_name: item.product || item.name || item.product_name || "",
+        description: item.description || "",
+        qty,
+        rate,
+        amount: qty * rate,
+        unit: item.unit || "PCS",
+        hsn: item.hsn || "",
+        gst_rate: 0,
+        bags: Number(item.bags) || 0,
+        units_per_bag: Number(item.units_per_bag) || 0,
+        discount_type: item.discount_type || "amount",
+        discount_value:
+          item.discount_amount > 0 ? Number(item.discount_value) || 0 : 0,
+        discount_amount: Number(item.discount_amount) || 0,
+      };
+    }),
   });
 
-  actualPaidAmount = Number(
-    paymentResponse?.data?.payment_amount ??
-      paymentResponse?.payment_amount ??
-      paymentAmount
-  );
-}
-    } catch (err) {
-      console.log("❌ CHECKOUT ERROR:", JSON.stringify(err?.response?.data, null, 2));
-      setProcessingMethod(null);
+  const handleSelectPayment = async (option) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setProcessingMethod(option.id);
+
+    if (purchase) {
+      await savePurchase(option);
+      return;
+    }
+
+    if (!["PRODUCT", "CALCULATOR"].includes(saleMode)) {
+      stopProcessing();
       Alert.alert(
-        "Unable to complete sale",
-        err?.response?.data?.message || err?.message || "Please try again."
+        "Configuration Error",
+        "The company's POS mode is missing or invalid. Please reload your company details and try again."
       );
       return;
     }
 
-    // Sale succeeded – printing happens on the success screen
-    setProcessingMethod(null);
-    navigation.replace("POSPaymentSuccess", {
-     saleId: sale._id || sale.sale_id,
-  saleCompleted: sale,
-isInvoiceUpdated: isEditMode,
-receipt: {
-  ...buildReceipt({
-    company,
-    user,
-    customer,
-    sale,
-    saleDate,
-    cartItems,
-    paymentMode: isEditMode
-      ? "Invoice Updated — No New Payment Received"
-      : option.mode,
-    transportationDetails,
-    subtotal,
-    discountValue: Number(discount) || 0,
-    tax,
-    invoiceAmount: Number(discountedGrandTotal) || 0,
-    previousOutstanding:
-  Number(receiptPreviousOutstandingRef.current) || 0,
-    totalPayable: Number(totalPayable) || 0,
-    amountPaid: actualPaidAmount,
-  }),
+    try {
+      // Must be read before the new invoice is created
+      const oldOutstanding = await withTimeout(
+        outstandingRef.current,
+        OUTSTANDING_TIMEOUT_MS,
+        fallbackOutstanding
+      );
 
-  // Mobile number of selected customer
-  customerPhone:
-    customer?.phone ||
-    customer?.mobile ||
-    customer?.mobile_number ||
-    customer?.contact_no_1 ||
-    customer?.contact_no ||
-    "",
-},
-    amount: actualPaidAmount,
-paymentMethod: isEditMode ? "NONE" : option.id,
-    });
+      // 1. Save the sale (skipped when retrying a failed payment)
+      if (!saleRef.current) {
+        const payload = buildSalePayload();
+        const response = isEditMode
+          ? await updateSale(editInvoiceId, payload)
+          : await createSale(payload);
+        saleRef.current = response.data || response;
+      }
+      const sale = saleRef.current;
+
+      // 2. Save the payment and wait for it
+      let amountPaid = 0;
+
+      if (!isEditMode) {
+        const paymentResponse = await createPayment({
+          sale_id: sale.sale_id || sale._id,
+          amount: Number(paymentAmount) || 0,
+          payment_method: option.api,
+          payment_date:
+            saleDate || sale.invoice_date || new Date().toLocaleDateString("en-CA"),
+        });
+
+        amountPaid = Number(
+          paymentResponse?.data?.payment_amount ??
+            paymentResponse?.payment_amount ??
+            paymentAmount
+        );
+      }
+
+      // 3. Open the success screen
+      navigation.replace("POSPaymentSuccess", {
+        saleId: sale._id || sale.sale_id,
+        saleCompleted: sale,
+        isInvoiceUpdated: isEditMode,
+        receipt: {
+          ...buildReceipt({
+            company,
+            user,
+            customer,
+            sale,
+            saleDate,
+            cartItems,
+            paymentMode: isEditMode
+              ? "Invoice Updated — No New Payment Received"
+              : option.mode,
+            transportationDetails,
+            subtotal,
+            discountValue: Number(discount) || 0,
+            tax,
+            invoiceAmount: Number(discountedGrandTotal) || 0,
+            previousOutstanding: oldOutstanding,
+            totalPayable: Number(totalPayable) || 0,
+            amountPaid,
+          }),
+          customerPhone:
+            customer?.phone ||
+            customer?.mobile ||
+            customer?.mobile_number ||
+            customer?.contact_no_1 ||
+            customer?.contact_no ||
+            "",
+        },
+        amount: amountPaid,
+        paymentMethod: isEditMode ? "NONE" : option.id,
+      });
+    } catch (err) {
+      console.log(
+        "CHECKOUT ERROR:",
+        err?.config?.url,
+        err?.response?.status,
+        err?.response?.data || err?.message
+      );
+      stopProcessing();
+
+      const message =
+        err?.response?.data?.message || err?.message || "Please try again.";
+
+      if (saleRef.current && !isEditMode) {
+        Alert.alert(
+          "Payment failed",
+          `${message}\n\nInvoice ${saleRef.current.invoice_no || ""} is saved. Tap a payment method to retry. If you leave this screen, collect the payment from Orders instead of making a new sale.`
+        );
+      } else {
+        Alert.alert("Unable to complete sale", message);
+      }
+    }
   };
 
   return (
@@ -271,7 +293,10 @@ paymentMethod: isEditMode ? "NONE" : option.id,
       <StatusBar barStyle="light-content" backgroundColor={THEME} />
 
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => navigation.goBack()} disabled={!!processingMethod}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          disabled={!!processingMethod}
+        >
           <MaterialCommunityIcons name="arrow-left" size={24} color="#FFFFFF" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Checkout</Text>
@@ -301,7 +326,7 @@ paymentMethod: isEditMode ? "NONE" : option.id,
                       onPress={() => handleSelectPayment(item)}
                     >
                       <View style={styles.optionLeft}>
-                     <MaterialCommunityIcons name={item.icon} size={30} color={THEME} />
+                        <MaterialCommunityIcons name={item.icon} size={30} color={THEME} />
                         <Text style={styles.optionTitle}>
                           {busy ? "Processing..." : item.title}
                         </Text>
@@ -310,10 +335,12 @@ paymentMethod: isEditMode ? "NONE" : option.id,
                       {busy ? (
                         <ActivityIndicator size="small" color={THEME} />
                       ) : (
-                     <MaterialCommunityIcons name="chevron-right" size={30} color="#94A3B8" />
+                        <MaterialCommunityIcons name="chevron-right" size={30} color="#94A3B8" />
                       )}
                     </TouchableOpacity>
-                    {index < PAYMENT_OPTIONS.length - 1 && <View style={styles.rowDivider} />}
+                    {index < PAYMENT_OPTIONS.length - 1 && (
+                      <View style={styles.rowDivider} />
+                    )}
                   </React.Fragment>
                 );
               })}
@@ -328,7 +355,6 @@ paymentMethod: isEditMode ? "NONE" : option.id,
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: THEME },
   content: { flex: 1, backgroundColor: "#FFFFFF" },
-
   header: {
     height: 62,
     paddingHorizontal: 18,
@@ -338,16 +364,9 @@ const styles = StyleSheet.create({
     backgroundColor: THEME,
   },
   headerTitle: { fontSize: 20, fontWeight: "700", color: "#FFFFFF" },
-
-scrollContent: {
-  paddingHorizontal: 22,
-  paddingTop: 28,
-  paddingBottom: 36,
-},
+  scrollContent: { paddingHorizontal: 22, paddingTop: 28, paddingBottom: 36 },
   centerCol: { width: "100%", maxWidth: MAX_CONTENT_WIDTH, alignSelf: "center" },
-
   sectionTitle: { marginBottom: 12, color: "#0F172A", fontWeight: "700", fontSize: 18 },
-
   listCard: {
     borderWidth: 1,
     borderColor: "#E2E8F0",
@@ -356,22 +375,13 @@ scrollContent: {
     backgroundColor: "#FFFFFF",
   },
   rowDivider: { height: 1, backgroundColor: "#E2E8F0" },
-
-optionRow: {
-  flexDirection: "row",
-  alignItems: "center",
-  justifyContent: "space-between",
-  paddingHorizontal: 24,
-  height: 82,
-},
-optionLeft: {
-  flexDirection: "row",
-  alignItems: "center",
-  gap: 20,
-},
-optionTitle: {
-  fontSize: 21,
-  fontWeight: "600",
-  color: "#0F172A",
-},
+  optionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 24,
+    height: 82,
+  },
+  optionLeft: { flexDirection: "row", alignItems: "center", gap: 20 },
+  optionTitle: { fontSize: 21, fontWeight: "600", color: "#0F172A" },
 });

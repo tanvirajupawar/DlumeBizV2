@@ -21,6 +21,7 @@
    * changing its business logic.
    */
 export default function Header({
+   party = "Customer",
   title = "Cart",
     totalOutstanding = null,
     onOutstandingReportPress,
@@ -298,9 +299,9 @@ const closeSearch = () => {
     hitSlop={8}
     testID="header-customer-button"
   >
-    <Text style={styles.customerButtonText}>
-      Select Customer
-    </Text>
+<Text style={styles.customerButtonText}>
+  Select {party}
+</Text>
     {customerSelected && (
       <Ionicons name="checkmark-circle" size={16} color="#1D4ED8" />
     )}

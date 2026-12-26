@@ -29,6 +29,8 @@ export default function QuickAddItemModal({
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
 
+  const [type, setType] = useState("");
+  const typeRef = useRef(null);
   const nameRef = useRef(null);
   const priceRef = useRef(null);
   const shownRef = useRef(false);
@@ -54,6 +56,7 @@ export default function QuickAddItemModal({
     if (visible) {
       setName("");
       setPrice("");
+                setType("");
       if (shownRef.current) slideIn(); // reopened while still closing
       else setMounted(true); // onShow starts the glide
     } else if (mounted) {
@@ -76,6 +79,7 @@ export default function QuickAddItemModal({
     onSave?.({
       product: name.trim(),
       mrp: amount,
+                type: type.trim(),
       opening_stock: 10,
       stock: 10,
     });
@@ -114,20 +118,37 @@ export default function QuickAddItemModal({
             <View style={styles.headerBtn} />
           </View>
 
-          <View style={styles.fields}>
-            <View style={styles.inputBox}>
-              <MaterialCommunityIcons name="tag-outline" size={18} color="#94A3B8" />
-              <TextInput
-                ref={nameRef}
-                style={styles.input}
-                value={name}
-                onChangeText={setName}
-                placeholder="Item name"
-                placeholderTextColor="#94A3B8"
-                returnKeyType="next"
-                blurOnSubmit={false}
-                onSubmitEditing={() => priceRef.current?.focus()}
-              />
+                    <View style={styles.fields}>
+            <View style={styles.row}>
+              <View style={[styles.inputBox, styles.half]}>
+                <MaterialCommunityIcons name="tag-outline" size={18} color="#94A3B8" />
+                <TextInput
+                  ref={nameRef}
+                  style={styles.input}
+                  value={name}
+                  onChangeText={setName}
+                  placeholder="Item name"
+                  placeholderTextColor="#94A3B8"
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => typeRef.current?.focus()}
+                />
+              </View>
+
+              <View style={[styles.inputBox, styles.half]}>
+                <MaterialCommunityIcons name="shape-outline" size={18} color="#94A3B8" />
+                <TextInput
+                  ref={typeRef}
+                  style={styles.input}
+                  value={type}
+                  onChangeText={setType}
+                  placeholder="Type"
+                  placeholderTextColor="#94A3B8"
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                  onSubmitEditing={() => priceRef.current?.focus()}
+                />
+              </View>
             </View>
 
             <View style={styles.inputBox}>
@@ -201,16 +222,19 @@ const styles = StyleSheet.create({
     marginTop: 20,
     gap: 12,
   },
+  row: { flexDirection: "row", gap: 12 },
+  half: { flex: 1 },
   inputBox: {
     flexDirection: "row",
     alignItems: "center",
-    height: 52,
+    height: 46,
     gap: 10,
     paddingHorizontal: 14,
     backgroundColor: "#F8FAFC",
     borderWidth: 1,
     borderColor: "#E2E8F0",
     borderRadius: 10,
+    
   },
   input: { flex: 1, fontSize: 16, color: "#0F172A", padding: 0 },
   footer: {

@@ -5,6 +5,7 @@ import { Feather, Ionicons } from "@expo/vector-icons";
 import { COLORS, SPACING, RADIUS } from "./Colors";
 import CartFooter from "./CartFooter";
 import Loader from "./Loader";
+import { getLineDiscount, getLineNet } from "../utils/itemDiscount";
 
 const formatPrice = (n) =>
   `₹${Number(n).toLocaleString("en-IN", {
@@ -18,14 +19,8 @@ const formatCalculatorPrice = (n) =>
   })}`;
 
 /* -------------------------- Customer bar -------------------------- */
-/**
- * Shown above the item list once a customer has been attached to the
- * cart — name (blue) + phone number, with a "Remove" link on the right,
- * matching the reference screenshot. Selecting a customer happens
- * elsewhere (header's customer button), so "Remove" just clears the
- * selection back to null.
- */
-function CustomerBar({ customer, onRemove }) {
+
+function CustomerBar({ customer, onRemove, party }) {
   if (!customer) return null;
 
   const customerName =
@@ -33,7 +28,7 @@ function CustomerBar({ customer, onRemove }) {
     `${customer.first_name || ""} ${customer.last_name || ""}`.trim() ||
     customer.company_name ||
     customer.customer_name ||
-    "Customer";
+    party;
 
   const customerPhone =
     customer.phone ||
@@ -86,7 +81,8 @@ function CartEmpty() {
 }
 
 
-function CartRow({ item, onPress, onLongPress }) {
+function CartRow({ item, onPress, onLongPress, showDiscount }) {
+  const lineDiscount = showDiscount ? getLineDiscount(item) : 0;
   const isCalculatorItem = item.isCalculatorItem === true;
 
     const hasBreakdown =
@@ -152,10 +148,24 @@ console.log("CART ITEM CHECK:", {
 
       </View>
 
-      {/* TOTAL PRICE */}
-      <Text style={styles.rowPrice}>
+   {/* TOTAL PRICE */}
+<View style={{ alignItems: "flex-end", marginLeft: SPACING.md }}>
+  <Text style={styles.rowPrice}>
+    {formatPrice(lineDiscount > 0 ? getLineNet(item) : item.price * item.qty)}
+  </Text>
+
+  {lineDiscount > 0 ? (
+    <>
+      <Text style={styles.rowOriginal}>
         {formatPrice(item.price * item.qty)}
       </Text>
+      <Text style={styles.rowDiscount}>
+        {item.discount_type === "percent" ? `${item.discount_value}% off · ` : ""}
+        −{formatPrice(lineDiscount)}
+      </Text>
+    </>
+  ) : null}
+</View>
     </Pressable>
   );
 }
@@ -203,13 +213,17 @@ transportationDetails = "",
 checkoutDisabled = false,
   checkoutLabel = "Checkout",
    isReturnMode = false, 
-   checkoutLoading = false,
-
+   showDiscount = false,
+  checkoutLoading = false,
+  party = "Customer",      // add this
   onCheckout,
 }) {
 
   const totalQty = cartItems.reduce((a, b) => a + b.qty, 0);
-  const subtotal = cartItems.reduce((a, b) => a + b.price * b.qty, 0);
+ const subtotal = cartItems.reduce(
+  (a, b) => a + (showDiscount ? getLineNet(b) : b.price * b.qty),
+  0
+);
   const roundOff = grandTotal - subtotal;
   const isEmpty = cartItems.length === 0;
 
@@ -281,7 +295,7 @@ const itemLabel = item.isCalculatorItem
           </Pressable>
         ) : null}
 
-        <CustomerBar customer={selectedCustomer} onRemove={handleRemoveCustomer} />
+      <CustomerBar customer={selectedCustomer} onRemove={handleRemoveCustomer} party={party} />
 
         {isEmpty ? (
           <CartEmpty />
@@ -291,12 +305,13 @@ const itemLabel = item.isCalculatorItem
             showsVerticalScrollIndicator={false}
           >
          {cartItems.map((it) => (
-  <CartRow
-    key={String(it._id || it.id)}
-    item={it}
-    onPress={handleRowPress}
-    onLongPress={handleRowLongPress}
-  />
+<CartRow
+  key={String(it._id || it.id)}
+  item={it}
+  showDiscount={showDiscount}
+  onPress={handleRowPress}
+  onLongPress={handleRowLongPress}
+/>
 ))}
           </ScrollView>
         )}
@@ -422,8 +437,14 @@ const styles = StyleSheet.create({
     fontSize: 19,
     fontWeight: "700",
     color: COLORS.textPrimary,
-    marginLeft: SPACING.md,
   },
+  rowOriginal: {
+    fontSize: 14,
+    color: COLORS.textMuted,
+    textDecorationLine: "line-through",
+  },
+  rowDiscount: { fontSize: 13, fontWeight: "700", color: "#16A34A" },
+
   rowDescription: {
   fontSize: 14,
   color: COLORS.textSecondary,

@@ -23,6 +23,8 @@ import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import CustomerPaymentModal from "../../components/CustomerPaymentModal";
 import { buildReceiptHtml } from "../../services/receiptPdf";
+import { getLineDiscount } from "../../utils/itemDiscount";
+import * as Clipboard from "expo-clipboard";
 
 import {
   COLORS as colors,
@@ -178,6 +180,20 @@ const units = Number(d.units_per_bag ?? d.units ?? 0);
     const amount =
       Number(d.amount || d.total) > 0 ? Number(d.amount || d.total) : qty * rate;
 
+    const discountType = d.discount_type || "amount";
+    const discountValue = Number(d.discount_value ?? d.discount_amount ?? 0);
+    // Use the saved discount; if missing, calculate it the same way POS does
+    const discountAmount =
+      Number(d.discount_amount) > 0
+        ? Number(d.discount_amount)
+        : getLineDiscount({
+            ...d,
+            qty,
+            price: rate,
+            discount_type: discountType,
+            discount_value: discountValue,
+          }) || 0;
+
 const isCalculatorItem =
   !d.product_id &&
   !prod._id &&
@@ -257,6 +273,9 @@ size: isCalculatorItem
       qty,
       rate,
       amount,
+      discount_type: discountType,
+      discount_value: discountValue,
+      discount_amount: discountAmount,
     };
   });
 
@@ -553,12 +572,13 @@ amount: it.amount,
     desc: it.description || "",
 
     discount: 0,
+    discount_amount: Number(it.discount_amount) || 0,
     gstRate: 0,
     hsn: it.hsn || "",
   })),
 });
 
-const OrderListRow = React.memo(function OrderListRow({ order, isActive, onPress }) {
+const OrderListRow = React.memo(function OrderListRow({ order, isActive, onPress, numberLabel = "Invoice No" }) {
   const statusColor = STATUS_COLORS[order.status] || colors.textMuted;
   return (
     <TouchableOpacity
@@ -587,7 +607,7 @@ const OrderListRow = React.memo(function OrderListRow({ order, isActive, onPress
        <Text style={styles.listRowCustomer} numberOfLines={1}>
   {order.type === "return"
     ? `Return No: ${order.returnNo || order.invoiceNo}`
-    : `Invoice No: ${order.invoiceNo}`}
+     : `${numberLabel}: ${order.invoiceNo}`}
 </Text>
       </View>
       <View
@@ -608,6 +628,7 @@ const OrderListRow = React.memo(function OrderListRow({ order, isActive, onPress
 
 function MoreMenuModal({
   visible,
+    noun = "Invoice",
   onClose,
   onRefund,
   onDelete,
@@ -681,7 +702,7 @@ hideRefund = false,
   </View>
 
   <Text style={styles.moreMenuItemText}>
-    Edit Invoice
+Edit {noun}
   </Text>
 </TouchableOpacity>
 
@@ -712,7 +733,7 @@ hideRefund = false,
             <Text
               style={[styles.moreMenuItemText, { color: "#DC2626" }]}
             >
-              Delete Invoice
+            Delete {noun}
             </Text>
           </TouchableOpacity>
 
@@ -748,7 +769,13 @@ hideRefund = false,
 
 // ─── Item table (mirrors web InvoiceDetailPanel) ──────────────────────────
 
-function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU = true }) {
+function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU = true, showDiscount = false }) {
+
+  const copyText = async (text) => {
+  if (!text) return;
+  await Clipboard.setStringAsync(String(text));
+  Alert.alert("Copied", String(text));
+};
   const showBagsUnits = !isCalculatorOrder && showBU;
 
   const totalQty = (items || []).reduce(
@@ -756,8 +783,22 @@ function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU =
     0
   );
 
+  const hasDiscount =
+    showDiscount || (items || []).some((item) => item.discount_amount > 0);
+
+  // Line total after the item discount
+  const lineTotal = (item) =>
+    item.discount_amount > 0
+      ? Math.max(item.qty * item.rate - item.discount_amount, 0)
+      : Number(item.amount || 0);
+
+  const totalDiscount = (items || []).reduce(
+    (total, item) => total + Number(item.discount_amount || 0),
+    0
+  );
+
   const totalAmt = (items || []).reduce(
-    (total, item) => total + Number(item.amount || 0),
+    (total, item) => total + lineTotal(item),
     0
   );
 
@@ -771,13 +812,13 @@ function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU =
     <Text style={styles.itHeaderCell}>Item</Text>
   </View>
 
-  <View style={styles.itColType}>
-    <Text style={styles.itHeaderCell}>Type</Text>
-  </View>
+<View style={styles.itColType}>
+  <Text style={styles.itHeaderCell}>Type</Text>
+</View>
 
-  <View style={styles.itColDesc}>
-    <Text style={styles.itHeaderCell}>Desc</Text>
-  </View>
+<View style={styles.itColDesc}>
+  <Text style={styles.itHeaderCell}>Desc</Text>
+</View>
 
 {showSize && (
   <View style={styles.itColSize}>
@@ -804,6 +845,14 @@ function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU =
       Price
     </Text>
   </View>
+
+  {hasDiscount && (
+    <View style={styles.itColDisc}>
+      <Text style={[styles.itHeaderCell, styles.itRight]}>
+        Disc
+      </Text>
+    </View>
+  )}
 
   <View style={styles.itColTotal}>
     <Text style={[styles.itHeaderCell, styles.itRight]}>
@@ -833,11 +882,23 @@ function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU =
 </View>
 
 <View style={styles.itColType}>
-  <Text style={styles.itCell}>{item.type || "—"}</Text>
+  <Text
+    style={styles.itCell}
+    onLongPress={() => copyText(item.type)}
+    suppressHighlighting={false}
+  >
+    {item.type || "—"}
+  </Text>
 </View>
 
 <View style={styles.itColDesc}>
-  <Text style={styles.itCell}>{item.description || "—"}</Text>
+  <Text
+    style={styles.itCell}
+    onLongPress={() => copyText(item.description)}
+    suppressHighlighting={false}
+  >
+    {item.description || "—"}
+  </Text>
 </View>
 
 {showSize && (
@@ -871,9 +932,30 @@ function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU =
   </Text>
 </View>
 
+{hasDiscount && (
+  <View style={styles.itColDisc}>
+    <Text
+      style={[
+        styles.itCell,
+        styles.itRight,
+        item.discount_amount > 0 && styles.discountValue,
+      ]}
+    >
+      {item.discount_amount > 0
+        ? `₹${moneyCompact(item.discount_amount)}`
+        : "—"}
+    </Text>
+    {item.discount_amount > 0 && item.discount_type !== "amount" && (
+      <Text style={[styles.itItemType, styles.itRight]}>
+        ({item.discount_value}%)
+      </Text>
+    )}
+  </View>
+)}
+
 <View style={styles.itColTotal}>
   <Text style={[styles.itAmountText, styles.itRight]}>
-    ₹{moneyCompact(item.amount)}
+    ₹{moneyCompact(lineTotal(item))}
   </Text>
 </View>
           </View>
@@ -904,6 +986,12 @@ function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU =
   </Text>
 
   <View style={styles.itColPrice} />
+
+  {hasDiscount && (
+    <Text style={[styles.itColDisc, styles.itRight, styles.itTotalQtyValue, styles.discountValue]}>
+      ₹{moneyCompact(totalDiscount)}
+    </Text>
+  )}
 
   <Text style={[styles.itColTotal, styles.itRight, styles.itTotalQtyValue]}>
 ₹{moneyCompact(totalAmt)}
@@ -1233,6 +1321,15 @@ useEffect(() => {
     );
   }
 
+  // order.discount = item-wise discounts + overall discount.
+  // The summary shows only the overall part; item discounts are in the table.
+  const itemDiscountTotal = (order.items || []).reduce(
+    (sum, it) => sum + Number(it.discount_amount || 0),
+    0
+  );
+  const overallDiscount =
+    Math.round((Number(order.discount || 0) - itemDiscountTotal) * 100) / 100;
+
   const orderPayments = (payments || [])
     .filter((p) => {
       if (!order) return false;
@@ -1492,7 +1589,7 @@ const handleDelete = () => {
     </Text>
   </TouchableOpacity>
 
- {!isReturnOrder && !isCalculatorOrder && (
+ {/* {!isReturnOrder && !isCalculatorOrder && (
     <TouchableOpacity
       style={[
         styles.tabBtn,
@@ -1509,7 +1606,7 @@ const handleDelete = () => {
         Refunds{orderReturns.length > 0 ? ` (${orderReturns.length})` : ""}
       </Text>
     </TouchableOpacity>
-  )}
+  )} */}
 </View>
 
       <ScrollView
@@ -1573,6 +1670,7 @@ const handleDelete = () => {
   isCalculatorOrder={isCalculatorOrder}
   showSize={company?.show_size !== false}
   showBU={company?.show_bags_units !== false}
+  showDiscount={!isReturnOrder && company?.allow_item_wise_discount === true}
 />
             </View>
 
@@ -1580,11 +1678,11 @@ const handleDelete = () => {
             <Text style={styles.sectionHeading}>Sales Summary</Text>
             <View style={styles.card}>
             
-              {order.discount > 0 && (
+              {overallDiscount > 0 && (
                 <View style={styles.salesSummaryRow}>
                   <Text style={styles.salesSummaryLabel}>Discount</Text>
                   <Text style={[styles.salesSummaryValue, styles.discountValue]}>
-                    {"\u2212\u20B9"}{money(order.discount)}
+                    {"\u2212\u20B9"}{money(overallDiscount)}
                   </Text>
                 </View>
               )}
@@ -2005,6 +2103,10 @@ const [listDate, setListDate] = useState(null);
           ? salesRes.data
           : [];
 
+          console.log(
+  "DISCOUNT DEBUG:",
+  JSON.stringify(salesData.find((s) => s.invoice_no === "YOUR_INVOICE_NO"), null, 2)
+);
       const returnsData = Array.isArray(returnsRes.data?.data)
         ? returnsRes.data.data
         : Array.isArray(returnsRes.data)
@@ -3125,6 +3227,11 @@ itColPrice: {
   minWidth: 0,
   textAlign: "right",
 },
+itColDisc: {
+  flex: 0.9,
+  minWidth: 0,
+  textAlign: "right",
+},
 itColTotal: {
   flex: 1.1,
   minWidth: 0,
@@ -3814,3 +3921,9 @@ listRowCompany: {
 },
 
 });
+
+
+export {
+  OrderListRow, ItemTable, MoreMenuModal, styles,
+  getCalendarCells, dateKey, formatDate, formatDateLong, money,
+};
