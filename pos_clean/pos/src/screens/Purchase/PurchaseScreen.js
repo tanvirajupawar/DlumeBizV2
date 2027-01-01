@@ -19,6 +19,11 @@ import { useAuth } from "../../context/AuthContext";
 import UnitPickerModal from "../../components/UnitPickerModal";
 import { getUnitOptions, getDefaultUnit } from "../../utils/unitOptions";
 import { getLineDiscount } from "../../utils/itemDiscount";
+import {
+  QUANTITY_MODE,
+  getProductUOM,
+  getQuantityMode,
+} from "../../utils/quantityUtils";
 
 const idOf = (x) => x?._id || x?.id;
 const pad = (n) => String(n).padStart(2, "0");
@@ -26,6 +31,11 @@ const toYMD = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
 const nameOf = (s) =>
   s.customer_name || `${s.first_name || ""} ${s.last_name || ""}`.trim() || s.company_name || "vendor";
 const withName = (s) => ({ ...s, customer_name: nameOf(s) });
+const roundQty = (value) =>
+  Number(Number(value).toFixed(6));
+
+const roundMoney = (value) =>
+  Number(Number(value).toFixed(2));
 
 export default function PurchaseScreen({
   active, products, categories, isCalculatorMode,
@@ -57,13 +67,24 @@ const company = authCompany || user?.company;
   const [quickAdd, setQuickAdd] = useState(false);
   const searchRef = useRef(null);
 const [pickerProduct, setPickerProduct] = useState(null);
-
-  const total = cart.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.price) || 0), 0);
+const total = roundMoney(
+  cart.reduce(
+    (sum, item) =>
+      sum +
+      roundMoney(
+        (Number(item.qty) || 0) *
+        (Number(item.price) || 0)
+      ),
+    0
+  )
+);
     const allowItemDiscount = company?.allow_item_wise_discount === true;
   const discount = allowItemDiscount
     ? Math.round(cart.reduce((s, i) => s + getLineDiscount(i), 0) * 100) / 100
     : 0;
-  const grandTotal = total - discount;
+const grandTotal = roundMoney(
+  total - discount
+);
 
   useEffect(() => {
     if (!active) return;
@@ -77,33 +98,104 @@ const [pickerProduct, setPickerProduct] = useState(null);
   const costOf = (p) => Number(p.purchase_price ?? p.cost_price ?? 0);
 
   // Used by the barcode scanner: plain quantity
-  const addProduct = (product, addQty = 1) => {
-    const id = idOf(product);
-    const existing = cart.find((i) => idOf(i) === id);
-    if (existing) {
-      setCart((prev) => prev.map((i) => (idOf(i) === id ? { ...i, qty: i.qty + addQty } : i)));
-      return;
-    }
-    const line = { ...product, qty: addQty, price: costOf(product), bags: null, units_per_bag: null };
-    setCart((prev) => [...prev, line]);
-  };
+const addProduct = (product, addQty = 1) => {
+  const id = idOf(product);
+  const qty = Number(addQty);
 
+  if (!Number.isFinite(qty) || qty <= 0) {
+    Alert.alert(
+      "Invalid quantity",
+      "Quantity must be greater than zero."
+    );
+    return;
+  }
+
+  const quantityMode = getQuantityMode(
+    product,
+    showBU
+  );
+
+  const isMeasurement =
+    quantityMode === QUANTITY_MODE.MEASUREMENT;
+
+  if (isMeasurement && roundQty(qty) !== qty) {
+    Alert.alert(
+      "Invalid quantity",
+      "Quantity supports up to 6 decimal places."
+    );
+    return;
+  }
+
+  if (
+    quantityMode === QUANTITY_MODE.DIRECT &&
+    !Number.isInteger(qty)
+  ) {
+    Alert.alert(
+      "Invalid quantity",
+      "Enter a whole number."
+    );
+    return;
+  }
+
+  setCart((prev) => {
+    const existing = prev.find(
+      (i) => idOf(i) === id
+    );
+
+    if (existing) {
+      return prev.map((i) => {
+        if (idOf(i) !== id) return i;
+
+        const nextQty =
+          (Number(i.qty) || 0) + qty;
+
+        return {
+          ...i,
+          unit: getProductUOM(product),
+          qty: isMeasurement
+            ? roundQty(nextQty)
+            : nextQty,
+          bags: null,
+          units_per_bag: null,
+        };
+      });
+    }
+
+    return [
+      ...prev,
+      {
+        ...product,
+        unit: getProductUOM(product),
+        qty: isMeasurement
+          ? roundQty(qty)
+          : qty,
+        price: costOf(product),
+        bags: null,
+        units_per_bag: null,
+      },
+    ];
+  });
+};
   // Used by tap and the bag picker: adds 1 bag
   const addBag = (product, units) => {
-    const id = idOf(product);
-    setCart((prev) => {
+  const id = idOf(product);
+
+const quantityMode = getQuantityMode(
+  product,
+  showBU
+);
+
+const useBagsUnits =
+  quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
+if (!useBagsUnits) {
+  addProduct(product, units);
+  return;
+}
+
+setCart((prev) => {
       const existing = prev.find((i) => idOf(i) === id);
 
-      // Bags hidden: plain quantity only
-      if (!showBU) {
-        return existing
-          ? prev.map((i) =>
-              idOf(i) === id
-                ? { ...i, qty: i.qty + units, bags: null, units_per_bag: null }
-                : i
-            )
-          : [...prev, { ...product, qty: units, price: costOf(product), bags: null, units_per_bag: null }];
-      }
 
       if (!existing) {
         return [...prev, { ...product, price: costOf(product), bags: 1, units_per_bag: units, qty: units }];
@@ -128,18 +220,32 @@ const [pickerProduct, setPickerProduct] = useState(null);
   };
 
   // Opens the edit modal. A new product is added only when you press Apply.
-  const openEntry = (product, units) => {
-    const existing = cart.find((i) => idOf(i) === idOf(product));
-    setManaged(
-      existing || {
-        ...product,
-        price: costOf(product),
-        qty: units,
-        bags: showBU ? 1 : null,
-        units_per_bag: showBU ? units : null,
-      }
-    );
-  };
+const openEntry = (product, units = 1) => {
+  const existing = cart.find(
+    (i) => idOf(i) === idOf(product)
+  );
+
+  const quantityMode = getQuantityMode(
+    product,
+    showBU
+  );
+
+  const useBagsUnits =
+    quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
+  setManaged(
+    existing || {
+      ...product,
+      unit: getProductUOM(product),
+      price: costOf(product),
+      qty: units,
+      bags: useBagsUnits ? 1 : null,
+      units_per_bag: useBagsUnits
+        ? units
+        : null,
+    }
+  );
+};
 
   const selectProduct = (product, units) => {
     const inCart = cart.some((i) => idOf(i) === idOf(product));
@@ -147,12 +253,33 @@ const [pickerProduct, setPickerProduct] = useState(null);
     addBag(product, units);
   };
 
-  const handleProductTap = (product) =>
-    selectProduct(product, showBU ? Number(unitsMap[idOf(product)]) || 1 : 1);
+const handleProductTap = (product) => {
+  const quantityMode = getQuantityMode(
+    product,
+    showBU
+  );
 
-  const handleProductLongPress = (product) => {
-    if (showBU) setPickerProduct(product);
-  };
+  const units =
+    quantityMode === QUANTITY_MODE.BAGS_UNITS
+      ? Number(unitsMap[idOf(product)]) || 1
+      : 1;
+
+  selectProduct(product, units);
+};
+
+const handleProductLongPress = (product) => {
+  const quantityMode = getQuantityMode(
+    product,
+    showBU
+  );
+
+  if (quantityMode === QUANTITY_MODE.BAGS_UNITS) {
+    setPickerProduct(product);
+    return;
+  }
+
+  openEntry(product, 1);
+};
 
   const handlePickUnit = (units) => {
     const product = pickerProduct;
@@ -168,22 +295,55 @@ const [pickerProduct, setPickerProduct] = useState(null);
     if (product) openEntry(product, Number(unitsMap[idOf(product)]) || 1);
   };
 
-  const changeQty = (item, direction) => {
-    const step = showBU && Number(item.units_per_bag) > 0 ? Number(item.units_per_bag) : 1;
-    setCart((prev) =>
-      prev
-        .map((i) =>
-          idOf(i) === idOf(item)
-            ? {
-                ...i,
-                qty: i.qty + direction * step,
-                bags: i.bags != null ? i.bags + direction : null,
-              }
-            : i
-        )
-        .filter((i) => i.qty > 0)
-    );
-  };
+const changeQty = (item, direction) => {
+  setCart((prev) =>
+    prev
+      .map((i) => {
+        if (idOf(i) !== idOf(item)) return i;
+
+        const quantityMode = getQuantityMode(
+          i,
+          showBU
+        );
+
+        const useBagsUnits =
+          !i.isCalculatorItem &&
+          quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
+        const isMeasurement =
+          !i.isCalculatorItem &&
+          quantityMode === QUANTITY_MODE.MEASUREMENT;
+
+        const step =
+          useBagsUnits &&
+          Number(i.units_per_bag) > 0
+            ? Number(i.units_per_bag)
+            : 1;
+
+        const nextQty =
+          (Number(i.qty) || 0) +
+          direction * step;
+
+        return {
+          ...i,
+
+          qty: isMeasurement
+            ? roundQty(nextQty)
+            : nextQty,
+
+          bags:
+            useBagsUnits && i.bags != null
+              ? Number(i.bags) + direction
+              : null,
+
+          units_per_bag: useBagsUnits
+            ? i.units_per_bag
+            : null,
+        };
+      })
+      .filter((i) => Number(i.qty) > 0)
+  );
+};
 
   const scan = (e) => {
     const raw = typeof e === "string" ? e : e?.nativeEvent?.text || e?.data || e?.barcode || "";
@@ -200,7 +360,7 @@ const [pickerProduct, setPickerProduct] = useState(null);
     if (!active) return;
     const sub = DeviceEventEmitter.addListener("onBarcodeScanned", scan);
     return () => sub.remove();
-  }, [active, products, cart]);
+}, [active, products, showBU]);
 
   const q = search.trim().toLowerCase();
   const visible = products.filter(
@@ -256,41 +416,123 @@ const [pickerProduct, setPickerProduct] = useState(null);
   };
 
   // ── Checkout ──
-  const purchaseItems = () =>
-    cart.map((i) => ({
-      product_id: i.isCalculatorItem ? null : idOf(i),
-      product_name: i.product || i.product_name || i.name || "Item",
+const purchaseItems = () =>
+  cart.map((i) => {
+    const quantityMode = getQuantityMode(
+      i,
+      showBU
+    );
+
+    const useBagsUnits =
+      !i.isCalculatorItem &&
+      quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
+    return {
+      product_id: i.isCalculatorItem
+        ? null
+        : idOf(i),
+
+      product_name:
+        i.product ||
+        i.product_name ||
+        i.name ||
+        "Item",
+
+      type: i.type || i.product_type || "",
+
+      size: i.size || i.product_size || "",
+
+      description: i.description || "",
+
       qty: Number(i.qty),
-      bags: Number(i.bags) || 0,
-      units_per_bag: Number(i.units_per_bag) || 0,
+
+      unit: getProductUOM(i),
+
+      bags: useBagsUnits
+        ? Number(i.bags) || 0
+        : 0,
+
+      units_per_bag: useBagsUnits
+        ? Number(i.units_per_bag) || 0
+        : 0,
+
       rate: Number(i.price),
-            discount_type: i.discount_type || "amount",
-      discount_value: allowItemDiscount ? Number(i.discount_value) || 0 : 0,
-      discount_amount: allowItemDiscount ? getLineDiscount(i) : 0,
-    }));
 
-  const startCheckout = () => {
-    if (!vendor) return Alert.alert("Select vendor", "Choose a vendor for this purchase.");
-    if (cart.some((i) => !(Number(i.price) > 0)))
-      return Alert.alert("Missing rate", "Enter the purchase rate for every item.");
+      discount_type:
+        i.discount_type || "amount",
 
-    navigation.navigate("PaymentSummary", {
-         cartItems: cart.map((i) => ({
-        ...i,
-        discount_amount: allowItemDiscount ? getLineDiscount(i) : 0,
-      })),
-      customer: vendor,
-      subtotal: total,
-      discount,
-      grandTotal,
-      saleDate: date,
-      purchase: {
-        vendor_id: idOf(vendor),
-        purchase_date: date,
-        items: purchaseItems(),
-      },
-    });
-  };
+      discount_value: allowItemDiscount
+        ? Number(i.discount_value) || 0
+        : 0,
+
+      discount_amount: allowItemDiscount
+        ? roundMoney(getLineDiscount(i))
+        : 0,
+    };
+  });
+
+const startCheckout = () => {
+  if (!vendor) {
+    return Alert.alert(
+      "Select vendor",
+      "Choose a vendor for this purchase."
+    );
+  }
+
+  if (!cart.length) {
+    return Alert.alert(
+      "Empty cart",
+      "Add at least one purchase item."
+    );
+  }
+
+  if (
+    cart.some(
+      (i) =>
+        !Number.isFinite(Number(i.qty)) ||
+        Number(i.qty) <= 0
+    )
+  ) {
+    return Alert.alert(
+      "Invalid quantity",
+      "Check the quantity of every purchase item."
+    );
+  }
+
+  if (
+    cart.some(
+      (i) =>
+        !Number.isFinite(Number(i.price)) ||
+        Number(i.price) <= 0
+    )
+  ) {
+    return Alert.alert(
+      "Missing rate",
+      "Enter the purchase rate for every item."
+    );
+  }
+
+  navigation.navigate("PaymentSummary", {
+    cartItems: cart.map((i) => ({
+      ...i,
+      discount_amount: allowItemDiscount
+        ? getLineDiscount(i)
+        : 0,
+    })),
+
+    customer: vendor,
+    subtotal: total,
+    discount,
+    grandTotal,
+    saleDate: date,
+
+    purchase: {
+      vendor_id: idOf(vendor),
+      purchase_date: date,
+      items: purchaseItems(),
+    },
+  });
+};
 
   const savePurchase = async () => {
     const amount = Number(paid || 0);
@@ -395,25 +637,56 @@ onProductLongPress={handleProductLongPress}
         item={managed}
         isCalculatorMode={isCalculatorMode}
         onClose={() => setManaged(null)}
-    onApply={(u) => {
+ onApply={(u) => {
   const id = idOf(managed);
+
+  const quantityMode = getQuantityMode(
+    managed,
+    showBU
+  );
+
+  const useBagsUnits =
+    !isCalculatorMode &&
+    !managed?.isCalculatorItem &&
+    quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
   const changes = {
     qty: u.qty,
-    bags: showBU ? u.bags : null,
-    units_per_bag: showBU ? u.units : null,
+
+    unit: getProductUOM(managed),
+
+    bags: useBagsUnits
+      ? u.bags
+      : null,
+
+    units_per_bag: useBagsUnits
+      ? u.units
+      : null,
+
     price: u.price,
+
     description: u.description,
+
     ...(u.discount_type !== undefined && {
       discount_type: u.discount_type,
       discount_value: u.discount_value,
     }),
   };
+
   setCart((prev) =>
     prev.some((i) => idOf(i) === id)
-      ? prev.map((i) => (idOf(i) === id ? { ...i, ...changes } : i))
+      ? prev.map((i) =>
+          idOf(i) === id
+            ? { ...i, ...changes }
+            : i
+        )
       : [...prev, { ...managed, ...changes }]
   );
-  if (showBU && Number(u.units) > 0) onSaveUnits?.(id, Number(u.units));
+
+  if (useBagsUnits && Number(u.units) > 0) {
+    onSaveUnits?.(id, Number(u.units));
+  }
+
   setManaged(null);
 }}
       />

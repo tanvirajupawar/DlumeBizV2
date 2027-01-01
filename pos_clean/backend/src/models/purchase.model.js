@@ -2,23 +2,12 @@ import mongoose from "mongoose";
 
 const { ObjectId } = mongoose.Schema.Types;
 
-const purchaseItemSchema = new mongoose.Schema({
-  product_id: { type: ObjectId, ref: "Product", default: null },
-  product_name: { type: String, default: "", trim: true },
-  qty: { type: Number, required: true, min: 0 },
-  bags: { type: Number, default: 0, min: 0 },
-  units_per_bag: { type: Number, default: 0, min: 0 },
-  rate: { type: Number, required: true, min: 0 },
-  amount: { type: Number, required: true, min: 0 },
-});
-
 const purchaseSchema = new mongoose.Schema(
   {
     company_id: { type: ObjectId, ref: "Company", required: true },
     vendor_id: { type: ObjectId, ref: "Vendor", required: true },
     purchase_no: { type: String, required: true },
     purchase_date: { type: Date, default: Date.now },
-    items: [purchaseItemSchema],
     total_amount: { type: Number, required: true, min: 0 },
     amount_paid: { type: Number, default: 0, min: 0 },
     payment_method: { type: String, enum: ["cash", "upi", "card"], default: "cash" },

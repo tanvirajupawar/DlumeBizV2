@@ -15,6 +15,7 @@ import categoryRoutes from "./routes/category.routes.js";
 import uploadRoutes from "./routes/upload.routes.js";
 import vendorRoutes from "./routes/vendor.routes.js";
 import purchaseRoutes from "./routes/purchase.routes.js";
+import groupAdminRoutes from "./routes/groupAdmin.routes.js";
 import cors from "cors";
 
 const app = express();
@@ -51,6 +52,7 @@ app.use("/api/upload", uploadRoutes);
 app.use("/api/categories", categoryRoutes);
 app.use("/api/vendors", vendorRoutes);
 app.use("/api/purchases", purchaseRoutes);
+app.use("/api/group-admin", groupAdminRoutes);
 
 
 

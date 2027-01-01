@@ -1,3 +1,9 @@
+import {
+  normalizeUOM,
+  isMeasurementUnit,
+  convertQuantity,
+} from "../utils/quantityUtils";
+
 const escapeHtml = (value) =>
   String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -18,6 +24,59 @@ const fmt = (value) => {
 };
 
 const money = (value) => `₹${fmt(value)}`;
+
+const fmtQty = (value) =>
+  String(Number(getNumber(value).toFixed(6)));
+
+const formatItemQuantity = (item, showBU) => {
+  const qty = getNumber(item?.qty);
+  const unit = normalizeUOM(item?.unit);
+
+  if (item?.isCalculatorItem === true) {
+    return fmt(qty);
+  }
+
+  if (isMeasurementUnit(unit)) {
+    const smallerUnits = {
+      KG: "G",
+      L: "ML",
+      M: "CM",
+    };
+
+    const smallerUnit = smallerUnits[unit];
+
+    if (qty > 0 && qty < 1 && smallerUnit) {
+      const converted = convertQuantity(
+        qty,
+        unit,
+        smallerUnit
+      );
+
+      return `${fmtQty(converted)} ${smallerUnit}`;
+    }
+
+    return `${fmtQty(qty)} ${unit}`;
+  }
+
+  return showBU
+    ? fmt(qty)
+    : `${fmtQty(qty)} ${unit}`;
+};
+
+const formatItemRate = (item, showBU) => {
+  const rate = getNumber(item?.rate ?? item?.price);
+  const unit = normalizeUOM(item?.unit);
+
+  if (item?.isCalculatorItem === true) {
+    return fmt(rate);
+  }
+
+  if (isMeasurementUnit(unit) || !showBU) {
+    return `${fmt(rate)}/${unit}`;
+  }
+
+  return fmt(rate);
+};
 
 const getStr = (object, key) => {
   const value = object?.[key];
@@ -51,7 +110,7 @@ const formatDate = (isoDate) => {
   )}:${part("minute")} ${part("dayPeriod").toUpperCase()}`;
 };
 
-const getItemData = (item) => {
+const getItemData = (item, showBU = true) => {
   const qty = getNumber(item?.qty);
   const rate = getNumber(item?.rate);
   const discount = getNumber(item?.discount_amount);
@@ -94,24 +153,36 @@ const getItemData = (item) => {
     let units = getNumber(item?.units_per_bag);
     if (units === 0) units = getNumber(item?.unitsPerBag);
 
-    if (bags > 0 && units > 0) {
-      bagsUnit = `${fmt(bags)}*${fmt(units)}`;
-    }
+  if (
+  showBU &&
+  !isMeasurementUnit(normalizeUOM(item?.unit)) &&
+  bags > 0 &&
+  units > 0
+) {
+  bagsUnit = `${fmt(bags)}*${fmt(units)}`;
+}
   }
 
   return {
     name,
     size,
     bagsUnit,
-    qty: fmt(qty),
-    rate: fmt(rate),
+ qty: formatItemQuantity(item, showBU),
+rate: formatItemRate(item, showBU),
     disc: discount > 0 ? fmt(discount) : "-",
     amount: fmt(amount),
   };
 };
 
 // Same dynamic column-width calculation as ReceiptFormatter.java
-const getReceiptColumnWidths = (items, nominalWidth, totals, hasDisc) => {
+const getReceiptColumnWidths = (
+  items,
+  nominalWidth,
+  totals,
+  hasDisc,
+  showSize,
+  showBU
+) => {
   let qtyLen = "QTY".length;
   let rateLen = "RATE".length;
   let amtLen = "AMOUNT".length;
@@ -120,7 +191,7 @@ const getReceiptColumnWidths = (items, nominalWidth, totals, hasDisc) => {
   let discLen = "DISC".length;
 
   items.forEach((item) => {
-    const values = getItemData(item);
+const values = getItemData(item, showBU);
 
     qtyLen = Math.max(qtyLen, values.qty.length);
     rateLen = Math.max(rateLen, values.rate.length);
@@ -145,8 +216,8 @@ const getReceiptColumnWidths = (items, nominalWidth, totals, hasDisc) => {
   let qtyWeight = qtyLen + 1;
   let rateWeight = rateLen + 1;
   let amtWeight = amtLen + 1;
-  let sizeWeight = sizeLen + 1;
-  let bagsWeight = bagsLen + 1;
+let sizeWeight = showSize ? sizeLen + 1 : 0;
+let bagsWeight = showBU ? bagsLen + 1 : 0;
   let discWeight = hasDisc ? discLen + 1 : 0;
 
   const fixedWidth =
@@ -159,8 +230,21 @@ const getReceiptColumnWidths = (items, nominalWidth, totals, hasDisc) => {
 
     sizeWeight = Math.min(sizeWeight, 5);
     bagsWeight = Math.min(bagsWeight, 7);
-    qtyWeight = Math.min(qtyWeight, 6);
-    rateWeight = Math.min(rateWeight, 8);
+const hasMeasuredItems = items.some(
+  (item) =>
+    !item?.isCalculatorItem &&
+    isMeasurementUnit(normalizeUOM(item?.unit))
+);
+
+qtyWeight = Math.min(
+  qtyWeight,
+  hasMeasuredItems || !showBU ? 10 : 6
+);
+
+rateWeight = Math.min(
+  rateWeight,
+  hasMeasuredItems || !showBU ? 12 : 8
+);
     discWeight = Math.min(discWeight, 7);
 
     amtWeight = Math.max(
@@ -185,15 +269,15 @@ const getReceiptColumnWidths = (items, nominalWidth, totals, hasDisc) => {
     );
   }
 
-  return [
-    itemWeight,
-    sizeWeight,
-    bagsWeight,
-    qtyWeight,
-    rateWeight,
-    ...(hasDisc ? [discWeight] : []),
-    amtWeight,
-  ];
+return [
+  itemWeight,
+  ...(showSize ? [sizeWeight] : []),
+  ...(showBU ? [bagsWeight] : []),
+  qtyWeight,
+  rateWeight,
+  ...(hasDisc ? [discWeight] : []),
+  amtWeight,
+];
 };
 
 const makeDivider = (width) => "-".repeat(width);
@@ -201,19 +285,30 @@ const makeDivider = (width) => "-".repeat(width);
 const renderCell = (value, className = "") =>
   `<td class="${className}">${escapeHtml(value)}</td>`;
 
-const renderItemRows = (items, hasDisc) =>
+const renderItemRows = (
+  items,
+  hasDisc,
+  showSize,
+  showBU
+) =>
   items
     .map((item) => {
-      const values = getItemData(item);
+      const values = getItemData(item, showBU);
 
       return `
         <tr class="item-row">
           ${renderCell(values.name, "item-cell")}
-          ${renderCell(values.size)}
-          ${renderCell(values.bagsUnit)}
+
+          ${showSize ? renderCell(values.size) : ""}
+
+          ${showBU ? renderCell(values.bagsUnit) : ""}
+
           ${renderCell(values.qty, "right")}
+
           ${renderCell(values.rate, "right")}
+
           ${hasDisc ? renderCell(values.disc, "right") : ""}
+
           ${renderCell(values.amount, "right")}
         </tr>
       `;
@@ -229,6 +324,24 @@ const renderTotalRow = (label, value) => `
 
 export const buildReceiptHtml = (receipt) => {
   const items = Array.isArray(receipt?.items) ? receipt.items : [];
+
+  const productItems = items.filter(
+  (item) => item?.isCalculatorItem !== true
+);
+
+const hasProductItems = productItems.length > 0;
+
+const showSize =
+  hasProductItems &&
+  receipt?.show_size !== false;
+
+const showBU =
+  hasProductItems &&
+  receipt?.show_bags_units !== false &&
+  productItems.some(
+    (item) =>
+      !isMeasurementUnit(normalizeUOM(item?.unit))
+  );
 
   // PDF paper width comes from the saved receipt setting.
   const is80mm =
@@ -283,12 +396,14 @@ const nominalWidth = 48;
   const overallDiscount =
     Math.round((billDiscount - itemDiscountTotal) * 100) / 100;
 
-  const tableCols = getReceiptColumnWidths(
-    items,
-    nominalWidth,
-    totals,
-    hasDisc
-  );
+const tableCols = getReceiptColumnWidths(
+  items,
+  nominalWidth,
+  totals,
+  hasDisc,
+  showSize,
+  showBU
+);
 
   const totalWidth = tableCols.reduce(
     (sum, width) => sum + width,
@@ -315,9 +430,9 @@ const nominalWidth = 48;
 
   const tableHeader = `
     <tr class="table-header">
-      <th>ITEM</th>
-      <th>SIZE</th>
-      <th>B*U</th>
+  <th>ITEM</th>
+${showSize ? "<th>SIZE</th>" : ""}
+${showBU ? "<th>B*U</th>" : ""}
       <th class="right">QTY</th>
       <th class="right">RATE</th>
       ${hasDisc ? '<th class="right">DISC</th>' : ""}
@@ -556,7 +671,7 @@ table {
             ${tableHeader}
           </thead>
           <tbody>
-            ${renderItemRows(items, hasDisc)}
+         ${renderItemRows(items, hasDisc, showSize, showBU)}
           </tbody>
         </table>
 

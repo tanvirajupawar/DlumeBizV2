@@ -20,6 +20,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+
 import {
   useNavigation,
   useRoute,
@@ -36,6 +37,12 @@ import QuickQtyModal from "../../components/QuickQtyModal";
 import QuickAddItemModal from "../../components/QuickAddItemModal";
 import UnitPickerModal from "../../components/UnitPickerModal";
 import { getUnitOptions, getDefaultUnit, getListPrice } from "../../utils/unitOptions";
+import {
+  QUANTITY_MODE,
+  getProductUOM,
+  getQuantityMode,
+  normalizeUOM,
+} from "../../utils/quantityUtils";
 import { WALK_IN_CUSTOMER } from "../../components/CustomerSelector";
 import CustomerSearchScreen from "../Customer/CustomerSearchScreen";
 import CustomerFormScreen from "../Customer/CustomerFormScreen";
@@ -88,6 +95,10 @@ import ProfileScreen from "../Profile/ProfileScreen";
 import PurchaseScreen from "../Purchase/PurchaseScreen";
 import VendorsScreen from "../Vendor/VendorsScreen";
 import PurchaseListScreen from "../Purchase/PurchaseListScreen";
+import GroupOrdersScreen from "../Group/GroupOrdersScreen";
+import GroupCustomersScreen from "../Group/GroupCustomersScreen";
+import GroupInventoryScreen from "../Group/GroupInventoryScreen";
+import GroupPaymentsScreen from "../Group/GroupPaymentsScreen";
 import {
   fetchCategories,
   createCategory,
@@ -129,9 +140,20 @@ const companyId =
   user?.companyId ||
   null;
 
-  const [activeNav, setActiveNav] = useState("cart");
+  // Group admins land on the dashboard; everyone else lands on the cart.
+  const isGroupAdmin = user?.role === "GROUP_ADMIN";
+  const [activeNav, setActiveNav] = useState(isGroupAdmin ? "groupOrders" : "cart");
   const activeNavRef = useRef(activeNav);
 activeNavRef.current = activeNav;
+
+  // Covers a user that loads late, or anything that resets the screen to "cart"
+useEffect(() => {
+  if (isGroupAdmin && activeNav === "cart") {
+    setActiveNav("groupOrders");
+  }
+}, [isGroupAdmin, activeNav]);
+
+
   const [selectedCustomerAccount, setSelectedCustomerAccount] = useState(null);
   const [paymentCustomer, setPaymentCustomer] = useState(null);
 
@@ -1495,6 +1517,8 @@ const printPayload = {
 
   useFocusEffect(
     React.useCallback(() => {
+      if (isGroupAdmin) return;
+
       (async () => {
         // Products
         if (getCachedSync(CACHE_KEYS.products)?.data) {
@@ -1530,7 +1554,7 @@ const printPayload = {
           loadCategories({ silent: !!cached?.data });
         }
       })();
-    }, [])
+    }, [isGroupAdmin])
   );
 
 
@@ -1604,14 +1628,26 @@ const prefilledItems = invoiceItems.map((item, index) => {
     0
   );
 
-  const units = Number(
-    item.units_per_bag ??
-    item.unitsPerBag ??
-    item.unit_per_bag ??
-    item.units ??
-    item.unit ??
-    0
-  );
+const units = Number(
+  item.units_per_bag ??
+  item.unitsPerBag ??
+  item.unit_per_bag ??
+  item.units ??
+  (Number(item.unit) || 0)
+);
+
+const productUOM = normalizeUOM(
+  typeof item.unit === "string" &&
+    /^[A-Za-z]+$/.test(item.unit.trim())
+    ? item.unit
+    : matchedProduct?.unit
+);
+
+const useBagsUnits =
+  getQuantityMode(
+    { unit: productUOM },
+    showBU
+  ) === QUANTITY_MODE.BAGS_UNITS;
 
   const qty = Number(
     item.qty ??
@@ -1644,7 +1680,7 @@ const prefilledItems = invoiceItems.map((item, index) => {
       item.name ||
       "Item",
 
-              type: saved.type || formData.type,
+           type: item.type ?? matchedProduct?.type ?? "",
 
     qty,
     price,
@@ -1652,8 +1688,17 @@ const prefilledItems = invoiceItems.map((item, index) => {
     discount_type: item.discount_type || "amount",
     discount_value: Number(item.discount_value ?? item.discount_amount ?? 0),
 
-    bags: bags > 0 ? bags : null,
-    units_per_bag: units > 0 ? units : null,
+unit: productUOM,
+
+bags:
+  useBagsUnits && bags > 0
+    ? bags
+    : null,
+
+units_per_bag:
+  useBagsUnits && units > 0
+    ? units
+    : null,
   };
 });
 
@@ -1766,10 +1811,12 @@ const handleBarcodeScan = (e) => {
   );
 
   if (!product) {
-    console.log("❌ Product not found for barcode:", barcode);
-    setSearchText("");
-    return;
-  }
+  console.log("❌ Product not found for barcode:", barcode);
+
+  isScanningRef.current = false;
+
+  return;
+}
 
   if (isDuplicateScan(barcode.toLowerCase())) {
     console.log("⚠️ Ignored duplicate scan:", barcode);
@@ -1791,7 +1838,30 @@ const handleBarcodeScan = (e) => {
 
 
 const handleProductPress = (product, qtyToAdd = 1) => {
+
+  qtyToAdd = Number(qtyToAdd);
+
+if (!Number.isFinite(qtyToAdd) || qtyToAdd <= 0) {
+  Alert.alert(
+    "Invalid Quantity",
+    "The barcode contains an invalid quantity."
+  );
+  return;
+}
+
   const productId = product._id || product.id;
+const quantityMode = getQuantityMode(product, showBU);
+
+if (quantityMode === QUANTITY_MODE.MEASUREMENT) {
+  addQuickItem(product, {
+    bags: 1,
+    units: qtyToAdd,
+    price: getListPrice(product),
+  });
+
+  return;
+}
+
   const updateCart = isReturnMode
     ? setReturnCartItems
     : setCartItems;
@@ -1875,10 +1945,20 @@ const closeEntry = () => {
 
 // Your existing cart logic, unchanged, now taking the product as an argument.
 const addQuickItem = (product, { bags = 1, units, price }) => {
+
+ 
   const productId = product._id || product.id;
   const selectedUnits = Number(units);
   const addedBags = Number(bags) || 1;
   const finalPrice = Number(price) || 0;
+
+  const quantityMode = getQuantityMode(product, showBU);
+
+const useBagsUnits =
+  quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
+const isMeasurement =
+  quantityMode === QUANTITY_MODE.MEASUREMENT;
 
   console.log("🟢 ADD QUICK ITEM:", {
   productName: product.product,
@@ -1887,7 +1967,7 @@ const addQuickItem = (product, { bags = 1, units, price }) => {
   units: selectedUnits,
 });
 
-  if (!selectedUnits || selectedUnits <= 0) {
+if (!Number.isFinite(selectedUnits) || selectedUnits <= 0) {
     console.log("INVALID SELECTED UNIT:", units);
     return;
   }
@@ -1913,18 +1993,43 @@ const addQuickItem = (product, { bags = 1, units, price }) => {
 );
 
     // Bags hidden: plain quantity only, no bags / units-per-bag
-    if (!showBU) {
-      const addedQty = addedBags * selectedUnits;
-      const line = { price: finalPrice, bags: null, units_per_bag: null };
+// Measurement and direct quantity products
+if (!useBagsUnits) {
+  const addedQty = addedBags * selectedUnits;
 
-      return existing
-        ? prev.map((item) =>
-            String(item._id || item.id) === String(productId)
-              ? { ...item, ...line, qty: (Number(item.qty) || 0) + addedQty }
-              : item
-          )
-        : [...prev, { ...product, ...line, qty: addedQty }];
-    }
+  const normalizeQty = (qty) =>
+    isMeasurement
+      ? Number(qty.toFixed(6))
+      : qty;
+
+  const line = {
+    price: finalPrice,
+    unit: getProductUOM(product),
+    bags: null,
+    units_per_bag: null,
+  };
+
+  return existing
+    ? prev.map((item) =>
+        String(item._id || item.id) === String(productId)
+          ? {
+              ...item,
+              ...line,
+              qty: normalizeQty(
+                (Number(item.qty) || 0) + addedQty
+              ),
+            }
+          : item
+      )
+    : [
+        ...prev,
+        {
+          ...product,
+          ...line,
+          qty: normalizeQty(addedQty),
+        },
+      ];
+}
 
     if (existing) {
       // Recover the previous bag count if it was lost.
@@ -1967,7 +2072,7 @@ const addQuickItem = (product, { bags = 1, units, price }) => {
     ];
   });
 
-  if (showBU && unitsStorageKey) {
+ if (useBagsUnits && unitsStorageKey) {
     const next = {
       ...unitsMap,
       [productId]: selectedUnits,
@@ -1987,13 +2092,16 @@ const handleQuickAdd = (entry) => {
   closeEntry();
 };
 
-// TAP: 1 bag × 120 units at the list price (opens the modal only if no price)
 const handleProductTap = (product) => {
   const productId = product._id || product.id;
   const price = getListPrice(product);
-// Default plain tap to 1 unit.
-// Use saved quantity preference; default to 1.
-const units = showBU ? Number(unitsMap[productId]) || 1 : 1;
+
+  const quantityMode = getQuantityMode(product, showBU);
+
+  const units =
+    quantityMode === QUANTITY_MODE.BAGS_UNITS
+      ? Number(unitsMap[productId]) || 1
+      : 1;
 
   if (price > 0) {
     addQuickItem(product, {
@@ -2008,9 +2116,15 @@ const units = showBU ? Number(unitsMap[productId]) || 1 : 1;
 
 // HOLD: chips in the middle of the screen
 const handleProductLongPress = (product) => {
-  if (showBU) setPickerProduct(product);
-};
+  const quantityMode = getQuantityMode(product, showBU);
 
+  if (quantityMode === QUANTITY_MODE.BAGS_UNITS) {
+    setPickerProduct(product);
+    return;
+  }
+
+  openEntry(product, 1);
+};
 const handlePickUnit = (units) => {
   const product = pickerProduct;
   setPickerProduct(null);
@@ -2034,25 +2148,32 @@ const handlePickOther = () => {
 };
 
 
-
 const handleUpdateCartItem = (itemId, updates) => {
-  const updateCart = isReturnMode ? setReturnCartItems : setCartItems;
+  const updateCart = isReturnMode
+    ? setReturnCartItems
+    : setCartItems;
 
   updateCart((prev) =>
     prev.map((item) => {
       if ((item._id || item.id) !== itemId) return item;
 
+      const quantityMode = getQuantityMode(item, showBU);
+
+      const useBagsUnits =
+        quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
       return {
         ...item,
         qty: updates.qty,
-        bags: showBU ? updates.bags : null,
-        units_per_bag: showBU ? updates.units : null,
+        bags: useBagsUnits ? updates.bags : null,
+        units_per_bag: useBagsUnits ? updates.units : null,
         price: updates.price,
         description: updates.description,
+
         ...(updates.discount_type !== undefined && {
-  discount_type: updates.discount_type,
-  discount_value: updates.discount_value,
-}),
+          discount_type: updates.discount_type,
+          discount_value: updates.discount_value,
+        }),
       };
     })
   );
@@ -2067,40 +2188,60 @@ const handleUpdateCartItem = (itemId, updates) => {
   };
 
 
-const handleIncrement = (item) => {
-  const updateCart = isReturnMode ? setReturnCartItems : setCartItems;
-  const itemId = item._id || item.id;
-  updateCart((prev) =>
-    prev.map((i) => {
-      if ((i._id || i.id) !== itemId) return i;
-      const step = showBU && Number(i.units_per_bag) > 0 ? Number(i.units_per_bag) : 1;
-      return {
-        ...i,
-        qty: (Number(i.qty) || 0) + step,
-        bags: showBU && i.bags != null ? i.bags + 1 : null,
-        units_per_bag: showBU ? i.units_per_bag : null,
-      };
-    })
-  );
-};
+const changeCartQuantity = (item, direction) => {
+  const updateCart = isReturnMode
+    ? setReturnCartItems
+    : setCartItems;
 
-const handleDecrement = (item) => {
-  const updateCart = isReturnMode ? setReturnCartItems : setCartItems;
   const itemId = item._id || item.id;
+
   updateCart((prev) =>
     prev
       .map((i) => {
         if ((i._id || i.id) !== itemId) return i;
-        const step = showBU && Number(i.units_per_bag) > 0 ? Number(i.units_per_bag) : 1;
+
+        const quantityMode = getQuantityMode(i, showBU);
+
+        const useBagsUnits =
+          quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
+        const isMeasurement =
+          quantityMode === QUANTITY_MODE.MEASUREMENT;
+
+        const step =
+          useBagsUnits && Number(i.units_per_bag) > 0
+            ? Number(i.units_per_bag)
+            : 1;
+
+        const nextQty =
+          (Number(i.qty) || 0) + direction * step;
+
         return {
           ...i,
-          qty: (Number(i.qty) || 0) - step,
-          bags: showBU && i.bags != null ? i.bags - 1 : null,
-          units_per_bag: showBU ? i.units_per_bag : null,
+
+          qty: isMeasurement
+            ? Number(nextQty.toFixed(6))
+            : nextQty,
+
+          bags:
+            useBagsUnits && i.bags != null
+              ? Number(i.bags) + direction
+              : null,
+
+          units_per_bag:
+            useBagsUnits ? i.units_per_bag : null,
         };
       })
-      .filter((i) => (Number(i.qty) || 0) > 0)
+      .filter((i) => Number(i.qty) > 0)
   );
+};
+
+const handleIncrement = (item) => {
+  changeCartQuantity(item, 1);
+};
+
+const handleDecrement = (item) => {
+  changeCartQuantity(item, -1);
 };
 
 const handleRemove = (item) => {
@@ -2126,12 +2267,19 @@ const handleClearCart = () => {
 const activeCartItems = isReturnMode ? returnCartItems : cartItems;
 
 const { subtotal } = useMemo(() => {
-  const sub = activeCartItems.reduce(
-    (sum, i) => sum + (Number(i.qty) || 0) * (Number(i.price) || 0),
-    0
-  );
+  const sub = activeCartItems.reduce((sum, item) => {
+    const qty = Number(item.qty) || 0;
+    const price = Number(item.price) || 0;
 
-  return { itemsCount: activeCartItems.length, subtotal: sub };
+    const amount = Number((qty * price).toFixed(2));
+
+    return sum + amount;
+  }, 0);
+
+  return {
+    itemsCount: activeCartItems.length,
+    subtotal: Number(sub.toFixed(2)),
+  };
 }, [activeCartItems]);
 
 const allowItemDiscount = company?.allow_item_wise_discount === true;
@@ -2144,7 +2292,9 @@ const discount =
     : 0;
 
 const tax = 0;
-const grandTotal = subtotal - discount;
+const grandTotal = Number(
+  (subtotal - discount).toFixed(2)
+);
 
   useEffect(() => {
     if (!route.params?.clearCart) return;
@@ -2205,7 +2355,7 @@ useEffect(() => {
       console.log("EVENT:", event);
       console.log("EVENT TYPE:", typeof event);
       console.log("========================================");
-if (["purchases", "vendors", "purchaseList"].includes(activeNavRef.current)) return;
+if (isGroupAdmin || ["purchases", "vendors", "purchaseList"].includes(activeNavRef.current)) return;
 handleBarcodeScan(event);
     }
     
@@ -2217,7 +2367,12 @@ handleBarcodeScan(event);
     console.log("Removing scanner listener");
     subscription.remove();
   };
-}, [products, showBU]);
+}, [
+  products,
+  showBU,
+  isGroupAdmin,
+  isReturnMode,
+]);
 
 const handleUpdateInvoice = async (confirmRefund = false) => {
   if (!isEditMode) return;
@@ -2242,31 +2397,80 @@ const handleUpdateInvoice = async (confirmRefund = false) => {
       ? null
       : selectedCustomer?._id || selectedCustomer?.id;
 
-const items = cartItems.map((item) => ({
-  product_id: item.product_id || item._id || item.id || null,
+const items = cartItems.map((item) => {
+  const isCalculatorItem =
+    isCalculatorMode || item.isCalculatorItem;
 
-  product_name:
-    item.product || item.product_name || item.name || "Item",
+  const baseUOM = getProductUOM(item);
 
-  description: item.description || "",
+  const quantityMode = getQuantityMode(item, showBU);
 
-  qty: Number(item.qty) || 0,
+  const useBagsUnits =
+    !isCalculatorItem &&
+    quantityMode === QUANTITY_MODE.BAGS_UNITS;
 
-  bags: Number(item.bags) || 0,
+  return {
+    product_id: isCalculatorItem
+      ? null
+      : item.product_id?._id ||
+        item.product_id ||
+        item._id ||
+        item.id ||
+        null,
 
-  units_per_bag: Number(item.units_per_bag) || 0,
+    product_name:
+      item.product ||
+      item.product_name ||
+      item.name ||
+      "Item",
 
-  rate: Number(item.price ?? item.rate ?? 0),
+    description: item.description || "",
 
-  discount_type: item.discount_type || "amount",
-  discount_value: Number(item.discount_value) || 0,
-  discount_amount: allowItemDiscount ? getLineDiscount(item) : 0,
-}));
+    qty: Number(item.qty),
 
-  if (items.some((item) => item.qty <= 0 || item.rate < 0)) {
-    Alert.alert("Invalid Items", "Please check item quantities and prices.");
-    return;
-  }
+    unit: baseUOM,
+
+    bags: useBagsUnits
+      ? Number(item.bags) || 0
+      : 0,
+
+    units_per_bag: useBagsUnits
+      ? Number(item.units_per_bag) || 0
+      : 0,
+
+    rate: Number(item.price ?? item.rate ?? 0),
+
+    discount_type: item.discount_type || "amount",
+
+    discount_value: allowItemDiscount
+      ? Number(item.discount_value) || 0
+      : 0,
+
+    discount_amount: allowItemDiscount
+      ? getLineDiscount(item)
+      : 0,
+  };
+});
+
+if (
+  items.some(
+    (item) =>
+      !Number.isFinite(item.qty) ||
+      item.qty <= 0 ||
+      !Number.isFinite(item.rate) ||
+      item.rate < 0 ||
+      (
+        !isCalculatorMode &&
+        !item.product_id
+      )
+  )
+) {
+  Alert.alert(
+    "Invalid Items",
+    "Please check item quantities and prices."
+  );
+  return;
+}
 
   try {
     setPaymentLoading(true);
@@ -2451,7 +2655,8 @@ useEffect(() => {
         {/* Main Content */}
         <View style={styles.mainContent}>
    <View style={styles.headerWrapper}>
-{activeNav !== "orders" &&
+{!isGroupAdmin &&
+ activeNav !== "orders" &&
  activeNav !== "purchases" &&
   activeNav !== "vendors" &&  
   activeNav !== "purchaseList" && 
@@ -2552,7 +2757,71 @@ transportationDetails={transportationDetails}
 </View>
 
           <View style={styles.contentWrapper}>
-            {activeNav === "cart" && (
+           
+
+      {isGroupAdmin && activeNav === "groupOrders" && (
+  <View style={styles.fullContent}>
+    <GroupOrdersScreen
+      onMenuPress={() => setSidebarCollapsed(false)}
+    />
+  </View>
+)}
+
+{isGroupAdmin && activeNav === "groupCustomers" && (
+  <View style={styles.fullContent}>
+    <GroupCustomersScreen
+      onMenuPress={() => setSidebarCollapsed(false)}
+      onPrintOutstandingReport={handlePrintOutstandingReport}
+    />
+  </View>
+)}
+
+{isGroupAdmin && activeNav === "groupInventory" && (
+  <View style={styles.fullContent}>
+    <GroupInventoryScreen
+      onMenuPress={() => setSidebarCollapsed(false)}
+    />
+  </View>
+)}
+
+{isGroupAdmin && activeNav === "groupPayments" && (
+  <View style={styles.fullContent}>
+    <GroupPaymentsScreen
+      onMenuPress={() => setSidebarCollapsed(false)}
+    />
+  </View>
+)}
+
+{/* Other group menu items are not built yet */}
+{isGroupAdmin &&
+  activeNav.startsWith("group") &&
+  activeNav !== "groupOrders" &&
+  activeNav !== "groupCustomers" &&
+  activeNav !== "groupInventory" &&
+  activeNav !== "groupPayments" && (
+
+    <View
+      style={[
+        styles.fullContent,
+        {
+          alignItems: "center",
+          justifyContent: "center",
+          gap: SPACING.lg,
+        },
+      ]}
+    >
+      <Text style={{ fontSize: 18, color: COLORS.textPrimary }}>
+        This screen is coming next.
+      </Text>
+      <TouchableOpacity onPress={() => setSidebarCollapsed(false)}>
+        <Text style={{ fontSize: 16, fontWeight: "700", color: COLORS.navy }}>
+          Open menu
+        </Text>
+      </TouchableOpacity>
+    </View>
+  )}
+
+            {!isGroupAdmin && activeNav === "cart" && (
               <>
               <View style={styles.leftPane}>
   {isCalculatorMode ? (
@@ -2652,8 +2921,10 @@ const customerId =
     }
 
  
-
 const returnItems = activeCartItems.map((item) => {
+  const isCalculatorItem =
+    isCalculatorMode || item.isCalculatorItem;
+
   const itemPrice = Number(item.price ?? item.rate ?? 0);
 
   const itemName =
@@ -2664,28 +2935,32 @@ const returnItems = activeCartItems.map((item) => {
     item.description ||
     "Calculator item";
 
-return {
-  product_id: item.isCalculatorItem
-    ? null
-    : item._id || item.id || null,
+  return {
+    product_id: isCalculatorItem
+      ? null
+      : item._id || item.id || null,
 
-  description: itemName,
-  product_name: itemName,
-  qty: Number(item.qty) || 0,
-  price: itemPrice,
-};
+    description: itemName,
+    product_name: itemName,
+
+    qty: Number(item.qty),
+
+    unit: getProductUOM(item),
+
+    price: itemPrice,
+  };
 });
 
 
 
-    const hasInvalidItems = returnItems.some(
-      (item) =>
-        item.qty <= 0 ||
-        item.price < 0 ||
-        !Number.isFinite(item.qty) ||
-        !Number.isFinite(item.price)
-    );
-
+const hasInvalidItems = returnItems.some(
+  (item) =>
+    item.qty <= 0 ||
+    item.price < 0 ||
+    !Number.isFinite(item.qty) ||
+    !Number.isFinite(item.price) ||
+    (!isCalculatorMode && !item.product_id)
+);
     if (hasInvalidItems) {
       Alert.alert(
         "Invalid Items",
@@ -2790,14 +3065,15 @@ navigation.navigate("POSReturnSuccess", {
 
 // All sales — including walk-in customers — go through Payment Summary.
 navigation.navigate("PaymentSummary", {
-  cartItems: cartItems.map((item) => ({
-    ...item,
-    qty: Number(item.qty) || 0,
-    bags: Number(item.bags) || 0,
-    units_per_bag: Number(item.units_per_bag) || 0,
-        units_per_bag: Number(item.units_per_bag) || 0,
-    discount_amount: allowItemDiscount ? getLineDiscount(item) : 0,
-  })),
+cartItems: cartItems.map((item) => ({
+  ...item,
+  qty: Number(item.qty) || 0,
+  bags: Number(item.bags) || 0,
+  units_per_bag: Number(item.units_per_bag) || 0,
+  discount_amount: allowItemDiscount
+    ? getLineDiscount(item)
+    : 0,
+})),
 
   customer:
     selectedCustomer === WALK_IN_CUSTOMER
@@ -2863,6 +3139,8 @@ onSearchChange={setCatalogSearchText}
 />
               </View>
             )}
+
+            
 {activeNav === "customers" && (
   <View style={styles.fullContent}>
     {showInactiveCustomersPage ? (
@@ -2935,6 +3213,7 @@ onSearchChange={setCatalogSearchText}
   </View>
 )}
 
+{!isGroupAdmin && (
 <View style={[styles.fullContent, activeNav !== "purchases" && { display: "none" }]}>
   <PurchaseScreen
     active={activeNav === "purchases"}
@@ -2949,6 +3228,7 @@ onSearchChange={setCatalogSearchText}
 onSaveUnits={saveUnits}
   />
 </View>
+)}
 {activeNav === "vendors" && (
   <View style={styles.fullContent}>
 <VendorsScreen onMenuPress={() => setSidebarCollapsed(false)} />
@@ -3049,6 +3329,16 @@ setEditingCategory(null);
     }
     handleCloseManageItem();
   }}
+/>
+
+
+<QuickQtyModal
+  visible={!!quickAddProduct}
+  product={quickAddProduct}
+  showBU={showBU}
+  initialUnits={quickPrefillUnits}
+  onClose={closeEntry}
+  onAdd={handleQuickAdd}
 />
 
 <UnitPickerModal

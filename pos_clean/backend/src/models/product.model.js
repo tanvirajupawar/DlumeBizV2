@@ -90,10 +90,12 @@ stock: {
       default: "",
     },
 
-    unit: {
-      type: String,
-      default: "PCS",
-    },
+unit: {
+  type: String,
+  trim: true,
+  uppercase: true,
+  default: "PCS",
+},
 
     is_active: {
       type: Boolean,

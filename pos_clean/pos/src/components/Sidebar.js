@@ -1,5 +1,5 @@
 // components/Sidebar.js
-import React, { useRef } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,7 @@ import {
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { COLORS, SPACING, RADIUS } from './Colors';
 import { useAuth } from '../context/AuthContext';
+import { fetchGroupCompanies } from '../api/group';
 
 
 const EXPANDED_WIDTH = 450;
@@ -69,70 +70,100 @@ console.log("🔥 IS CALCULATOR:", isCalculatorMode);
 const { company: authCompany } = useAuth();
 const company = authCompany || user?.company;
 
+const [groupHasPurchase, setGroupHasPurchase] = useState(false);
 
+useEffect(() => {
+  if (user?.role !== "GROUP_ADMIN") return;
 
-const navItems = isCalculatorMode
+  let mounted = true;
+
+  const checkPurchaseAccess = async () => {
+    try {
+      const companies = await fetchGroupCompanies();
+
+      const enabled = companies.some(
+        (company) => company.enable_purchase === true
+      );
+
+      if (mounted) {
+        setGroupHasPurchase(enabled);
+      }
+    } catch (error) {
+      console.log("GROUP PURCHASE ACCESS ERROR:", error?.message);
+    }
+  };
+
+  checkPurchaseAccess();
+
+  return () => {
+    mounted = false;
+  };
+}, [user?.role]);
+
+const navItems =
+  user?.role === "GROUP_ADMIN"
+    ? [
+    
+      {
+  key: "groupOrders",
+  label: "Orders",
+  icon: "clipboard-text-outline",
+},
+{
+  key: "groupPayments",
+  label: "Payments",
+  icon: "cash-multiple",
+},
+        {
+          key: "groupCustomers",
+          label: "Customers",
+          icon: "account-group-outline",
+        },
+        {
+          key: "groupInventory",
+          label: "Inventory",
+          icon: "package-variant-closed",
+        },
+  ...(groupHasPurchase
   ? [
       {
-        key: "cart",
-        label: "Quick Sale",
-        icon: "calculator-variant-outline",
+        key: "groupPurchases",
+        label: "Purchase",
+        icon: "cart-arrow-down",
       },
       {
-        key: "customers",
-        label: "Customers",
-        icon: "account-group-outline",
-      },
-      {
-        key: "orders",
-        label: "Orders",
-        icon: "clipboard-text-outline",
-      },
-      {
-        key: "payments",
-        label: "Payments",
-        icon: "cash-multiple",
+        key: "groupVendors",
+        label: "Vendors",
+        icon: "truck-outline",
       },
     ]
-  : [
-   {
-  key: "cart",
-  label: "Cart",
-  icon: "cart-outline",
-},
-{
-  key: "customers",
-  label: "Customers",
-  icon: "account-group-outline",
-},
-{
-  key: "categories",
-        label: "Items",
-        icon: "shape-outline",
-      },
-      {
-        key: "orders",
-        label: "Orders",
-        icon: "clipboard-text-outline",
-      },
-      {
-        key: "payments",
-        label: "Payments",
-        icon: "cash-multiple",
-      },
-     { key: "purchases", label: "Create Purchase", icon: "cart-arrow-down" },
-     { key: "purchaseList", label: "Purchase Orders", icon: "clipboard-list-outline" },
-
-{ key: "vendors", label: "vendors", icon: "truck-outline" },
-    
-    ];
-
-    const visibleItems =
-  company?.enable_purchase === true
+  : []),
+      ]
+    : isCalculatorMode
+      ? [
+          { key: "cart", label: "Quick Sale", icon: "calculator-variant-outline" },
+          { key: "customers", label: "Customers", icon: "account-group-outline" },
+          { key: "orders", label: "Orders", icon: "clipboard-text-outline" },
+          { key: "payments", label: "Payments", icon: "cash-multiple" },
+        ]
+      : [
+          { key: "cart", label: "Cart", icon: "cart-outline" },
+          { key: "customers", label: "Customers", icon: "account-group-outline" },
+          { key: "categories", label: "Items", icon: "shape-outline" },
+          { key: "orders", label: "Orders", icon: "clipboard-text-outline" },
+          { key: "payments", label: "Payments", icon: "cash-multiple" },
+          { key: "purchases", label: "Create Purchase", icon: "cart-arrow-down" },
+          { key: "purchaseList", label: "Purchase Orders", icon: "clipboard-list-outline" },
+          { key: "vendors", label: "vendors", icon: "truck-outline" },
+        ];
+const visibleItems =
+  user?.role === "GROUP_ADMIN"
     ? navItems
-    : navItems.filter(
-        (i) => !["purchases", "purchaseList", "vendors"].includes(i.key)
-      );
+    : company?.enable_purchase === true
+      ? navItems
+      : navItems.filter(
+          (i) => !["purchases", "purchaseList", "vendors"].includes(i.key)
+        );
     
 return (
     <View

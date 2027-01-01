@@ -39,10 +39,7 @@ export const authenticate = async (req, res, next) => {
     // FIND USER
     // =========================
 
-    const user = await User.findOne({
-      _id: decoded.user_id,
-      company_id: decoded.company_id,
-    });
+const user = await User.findById(decoded.user_id);
 
     if (!user) {
       return res.status(401).json({

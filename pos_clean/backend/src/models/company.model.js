@@ -194,21 +194,36 @@ upi: {
       },
     },
 
-    // =========================
-    // POS CONFIGURATION
-    // =========================
+// =========================
+// POS CONFIGURATION
+// =========================
 
-    pos_mode: {
-      type: String,
-      enum: ["PRODUCT", "CALCULATOR"],
-      default: "PRODUCT",
-    },
+pos_mode: {
+  type: String,
+  enum: ["PRODUCT", "CALCULATOR"],
+  default: "PRODUCT",
+},
 
-    payment_mode: {
-      type: String,
-      enum: ["CREDIT", "NON_CREDIT"],
-      default: "NON_CREDIT",
-    },
+business_type: {
+  type: String,
+  enum: [
+    "RETAIL",
+    "GENERAL_STORE",
+    "MOBILE",
+    "FOOTWEAR",
+  ],
+  default: null,
+
+  required: function () {
+    return this.pos_mode === "PRODUCT";
+  },
+},
+
+payment_mode: {
+  type: String,
+  enum: ["CREDIT", "NON_CREDIT"],
+  default: "NON_CREDIT",
+},
 
     // =========================
     // PRINTER SETTINGS
@@ -250,6 +265,22 @@ enable_purchase: { type: Boolean, default: false },
   },
  
 );
+
+// =========================
+// BUSINESS TYPE VALIDATION
+// =========================
+
+companySchema.pre("validate", function () {
+  if (
+    this.pos_mode === "CALCULATOR" &&
+    this.business_type != null
+  ) {
+    this.invalidate(
+      "business_type",
+      "Business type must be null for Calculator POS"
+    );
+  }
+});
 
 // =========================
 // INDEXES

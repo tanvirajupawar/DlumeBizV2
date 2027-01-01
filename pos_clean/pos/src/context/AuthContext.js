@@ -22,9 +22,13 @@ export function AuthProvider({ children }) {
   // Keep navigation from redirecting before session restoration finishes.
   const [isLoading, setIsLoading] = useState(true);
 
-  const fetchCompany = async () => {
-    try {
-      setCompanyLoading(true);
+ const fetchCompany = async () => {
+  if (user?.role === "GROUP_ADMIN") {
+    return null;
+  }
+
+  try {
+    setCompanyLoading(true);
 
       const response = await API.get("/companies/me");
 
@@ -33,7 +37,15 @@ export function AuthProvider({ children }) {
         response.data?.company ||
         response.data;
 
-      setCompany(companyData);
+          setCompany(companyData);
+
+      const stored = await AsyncStorage.getItem(AUTH_STORAGE_KEY);
+      if (stored) {
+        await AsyncStorage.setItem(
+          AUTH_STORAGE_KEY,
+          JSON.stringify({ ...JSON.parse(stored), company: companyData })
+        );
+      }
       return companyData;
     } catch (error) {
       console.error(
@@ -73,7 +85,7 @@ export function AuthProvider({ children }) {
         setAuthToken(parsedAuth.accessToken);
         setUser(parsedAuth.user);
         setAccessToken(parsedAuth.accessToken);
-        setCompany(parsedAuth.user?.company || null);
+               setCompany(parsedAuth.company || parsedAuth.user?.company || null);
 
         console.log("✅ Saved login session restored.");
       } catch (error) {
@@ -100,6 +112,15 @@ export function AuthProvider({ children }) {
       isMounted = false;
     };
   }, []);
+useEffect(() => {
+  if (
+    accessToken &&
+    user &&
+    user.role !== "GROUP_ADMIN"
+  ) {
+    fetchCompany();
+  }
+}, [accessToken, user?.role]);
 
   const login = async ({ userData, accessToken }) => {
     // Save first so the session is persisted before considering login complete.
@@ -137,22 +158,56 @@ export function AuthProvider({ children }) {
     }
   };
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        accessToken,
-        company,
-        companyLoading,
-        isLoading,
-        fetchCompany,
-        login,
-        logout,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
+
+  // =========================
+// BUSINESS CLASSIFICATION
+// =========================
+
+const posMode = company?.pos_mode ?? null;
+
+const businessType =
+  posMode === "PRODUCT"
+    ? company?.business_type ?? null
+    : null;
+const paymentMode = company?.payment_mode ?? null;
+
+// =========================
+// BUSINESS CLASSIFICATION LOG
+// =========================
+
+useEffect(() => {
+  console.log("🏢 BUSINESS CLASSIFICATION:", {
+    company: company?.name ?? null,
+    role: user?.role ?? null,
+    posMode,
+    businessType,
+    paymentMode,
+  });
+}, [company, user?.role, posMode, businessType, paymentMode]);
+
+return (
+  <AuthContext.Provider
+    value={{
+      user,
+      accessToken,
+      company,
+      companyLoading,
+      isLoading,
+
+      // Business classification
+      posMode,
+      businessType,
+      paymentMode,
+
+      // Actions
+      fetchCompany,
+      login,
+      logout,
+    }}
+  >
+    {children}
+  </AuthContext.Provider>
+);
 }
 
 export function useAuth() {

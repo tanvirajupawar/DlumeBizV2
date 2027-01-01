@@ -156,17 +156,19 @@ const closeSearch = () => {
         </Pressable>
       )}
 
-      <TextInput
-        ref={searchInputRef}
-        value={searchValue}
-        onChangeText={onSearchChange}
-        onSubmitEditing={onSubmitEditing}
-        placeholder="Search"
-        placeholderTextColor={COLORS.textOnDarkDim}
-        cursorColor={COLORS.textOnDark}
-        selectionColor={COLORS.textOnDark}
-        style={styles.searchField}
-      />
+  <TextInput
+  ref={searchInputRef}
+  value={searchValue}
+  onChangeText={onSearchChange}
+  onSubmitEditing={onSubmitEditing}
+  returnKeyType="search"
+  submitBehavior="submit"
+  placeholder="Search"
+  placeholderTextColor={COLORS.textOnDarkDim}
+  cursorColor={COLORS.textOnDark}
+  selectionColor={COLORS.textOnDark}
+  style={styles.searchField}
+/>
     </View>
   ) : (
     <Pressable

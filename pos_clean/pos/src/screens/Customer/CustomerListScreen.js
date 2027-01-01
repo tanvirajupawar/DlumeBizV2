@@ -205,7 +205,7 @@ const hasOutstanding = outstanding !== undefined && outstanding !== null;
 
     return (
       <Pressable
-        disabled={vendorMode} 
+        disabled={inactive}
         onPress={() => onCustomerPress?.(item)}
         style={({ pressed }) => [
           styles.tr,

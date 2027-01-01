@@ -1,6 +1,6 @@
 // src/screens/Purchase/PurchaseListScreen.js
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, TouchableOpacity, ScrollView, SectionList, ActivityIndicator, Modal, Alert, Animated } from "react-native";
+import { View, Text, TouchableOpacity, ScrollView, SectionList, ActivityIndicator, Modal, Alert, Animated, NativeModules } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MaterialCommunityIcons as Icon } from "@expo/vector-icons";
 import * as Print from "expo-print";
@@ -10,7 +10,17 @@ import { COLORS as colors, SPACING as spacing } from "../../components/Colors";
 import { fetchPurchases } from "../../api/purchase";
 import { getCached, setCached, getCachedSync } from "../../utils/cache";
 import { useAuth } from "../../context/AuthContext";
-// Adjust this path to where your Orders screen lives
+import {
+  printReceipt,
+  printDailyPurchaseSummary,
+} from "../../services/printer";
+
+import {
+  normalizeUOM,
+  isMeasurementUnit,
+  convertQuantity,
+} from "../../utils/quantityUtils";
+import { buildReceipt } from "../../utils/buildReceipt";
 import {
   OrderListRow, ItemTable, MoreMenuModal, styles,
   getCalendarCells, dateKey, formatDate, formatDateLong, money,
@@ -21,6 +31,49 @@ const PAGE_SIZE = 40;
 const PANEL = 380;
 const rupee = (n) => `₹${money(n)}`;
 
+const formatQty = (value) =>
+  String(Number(Number(value || 0).toFixed(6)));
+
+const formatItemQty = (item, showBU = true) => {
+  const qty = Number(item.qty || 0);
+  const unit = normalizeUOM(item.unit);
+
+  if (isMeasurementUnit(unit)) {
+    if (qty > 0 && qty < 1) {
+      const subUnits = {
+        KG: "G",
+        L: "ML",
+        M: "CM",
+      };
+
+      const subUnit = subUnits[unit];
+
+      if (subUnit) {
+        return `${formatQty(
+          convertQuantity(qty, unit, subUnit)
+        )} ${subUnit}`;
+      }
+    }
+
+    return `${formatQty(qty)} ${unit}`;
+  }
+
+  return showBU
+    ? formatQty(qty)
+    : `${formatQty(qty)} ${unit}`;
+};
+
+const formatItemRate = (item, showBU = true) => {
+  const unit = normalizeUOM(item.unit);
+  const rate = rupee(item.rate);
+
+  if (isMeasurementUnit(unit) || !showBU) {
+    return `${rate}/${unit}`;
+  }
+
+  return rate;
+};
+
 const mapPurchase = (p) => {
   const v = p.vendor_id || {};
   const person = `${v.first_name || ""} ${v.last_name || ""}`.trim();
@@ -29,17 +82,22 @@ const mapPurchase = (p) => {
   const pending = Math.max(total - paid, 0);
   const items = (p.items || []).map((d, i) => {
     const prod = d.product_id || {};
+    const unit = normalizeUOM(d.unit || prod.unit);
+const measured = isMeasurementUnit(unit);
     return {
       id: d._id || `${p._id}-${i}`,
       name: d.product_name || prod.product || prod.name || "—",
-      type: d.type || prod.type || "",
-      size: d.size || prod.size || "",
-      description: d.description || prod.description || "",
-      bags: Number(d.bags || 0),
-      units: Number(d.units_per_bag ?? d.units ?? 0),
-      qty: Number(d.qty || 0),
+          type: d.type || d.product_type || prod.type || prod.product_type || "",
+      size: d.size || d.product_size || prod.size || prod.product_size || "",
+      description: d.description || d.desc || prod.description || prod.desc || "",
+    unit,
+bags: measured ? 0 : Number(d.bags || 0),
+units: measured
+  ? 0
+  : Number(d.units_per_bag ?? d.units ?? 0),
+qty: Number(d.qty || 0),
       rate: Number(d.rate || 0),
-      amount: Number(d.amount || 0),
+     amount: Number(d.qty || 0) * Number(d.rate || 0) - Number(d.discount_amount || 0),
       discount_type: d.discount_type || "amount",
       discount_value: Number(d.discount_value || 0),
       discount_amount: Number(d.discount_amount || 0),
@@ -64,13 +122,59 @@ const mapPurchase = (p) => {
   };
 };
 
-const toHtml = (title, rows, totals) => {
-  const safe = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  return `<html><body style="font-family:Arial"><h2>${safe(title)}</h2>
-  <table width="100%" cellpadding="6" border="1" style="border-collapse:collapse">
-  <tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
-  ${rows.map((i) => `<tr><td>${safe(i.name)}</td><td>${i.qty}</td><td>${rupee(i.rate)}</td><td>${rupee(i.amount)}</td></tr>`).join("")}
-  </table>${totals.map(([l, v]) => `<p>${l}: <b>${v}</b></p>`).join("")}</body></html>`;
+const toHtml = (
+  title,
+  rows,
+  totals,
+  showBU = true
+) => {
+  const safe = (s) =>
+    String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+
+  return `
+    <html>
+      <body style="font-family:Arial">
+        <h2>${safe(title)}</h2>
+
+        <table
+          width="100%"
+          cellpadding="6"
+          border="1"
+          style="border-collapse:collapse"
+        >
+          <tr>
+            <th>Item</th>
+            <th>Qty</th>
+            <th>Rate</th>
+            <th>Amount</th>
+          </tr>
+
+          ${rows
+            .map(
+              (i) => `
+                <tr>
+                  <td>${safe(i.name)}</td>
+                  <td>${safe(formatItemQty(i, showBU))}</td>
+                  <td>${safe(formatItemRate(i, showBU))}</td>
+                  <td>${safe(rupee(i.amount))}</td>
+                </tr>
+              `
+            )
+            .join("")}
+        </table>
+
+        ${totals
+          .map(
+            ([l, v]) =>
+              `<p>${safe(l)}: <b>${safe(v)}</b></p>`
+          )
+          .join("")}
+      </body>
+    </html>
+  `;
 };
 
 const SummaryRow = ({ label, value, color }) => (
@@ -82,7 +186,17 @@ const SummaryRow = ({ label, value, color }) => (
 
 // onPay / onEdit / onDelete / onAccount connect to your purchase flows
 export default function PurchaseListScreen({ onMenuPress, onPay, onEdit, onDelete, onAccount }) {
-  const { company } = useAuth();
+const { company: authCompany, user } = useAuth();
+const company = authCompany || user?.company;
+const showBU =
+  company?.showBagsUnits ??
+  company?.show_bags_units ??
+  true;
+
+const showSize =
+  company?.showSize ??
+  company?.show_size ??
+  true;
   const [list, setList] = useState(() => getCachedSync(CACHE_KEY)?.data || []);
   const [loading, setLoading] = useState(true);
   const [pulling, setPulling] = useState(false);
@@ -157,15 +271,156 @@ export default function PurchaseListScreen({ onMenuPress, onPay, onEdit, onDelet
       .flatMap((p) => p.items.map((i) => ({ ...i, id: `${p.id}-${i.id}` }))),
     [list, summaryDate]
   );
-  const dayQty = dayItems.reduce((s, i) => s + i.qty, 0);
-  const dayTotal = dayItems.reduce((s, i) => s + i.amount, 0);
+const dayQty = Number(
+  dayItems.reduce((s, i) => s + i.qty, 0).toFixed(6)
+);
 
-  const purchaseHtml = () =>
-    toHtml(`Purchase ${active.invoiceNo} · ${active.customer} · ${formatDate(active.date)}`, active.items, [
-      ["Discount", rupee(active.discount)], ["Total", rupee(active.total)], ["Paid", rupee(active.paid)],
-    ]);
+const dayTotal = Number(
+  dayItems.reduce((s, i) => s + i.amount, 0).toFixed(2)
+);
 
-  const print = (html) => Print.printAsync({ html }).catch((e) => Alert.alert("Print Failed", e.message));
+const dailyQuantity = useMemo(() => {
+  const totals = {};
+
+  dayItems.forEach((item) => {
+    let unit = normalizeUOM(item.unit);
+    let qty = Number(item.qty || 0);
+
+    const baseUnits = {
+      G: "KG",
+      ML: "L",
+      CM: "M",
+    };
+
+    if (baseUnits[unit]) {
+      qty = convertQuantity(qty, unit, baseUnits[unit]);
+      unit = baseUnits[unit];
+    }
+
+    totals[unit] = (totals[unit] || 0) + qty;
+  });
+
+  const entries = Object.entries(totals);
+
+  const grouped =
+    entries.length > 1 ||
+    dayItems.some(
+      (item) => isMeasurementUnit(item.unit) || !showBU
+    );
+
+  if (!grouped) {
+    return {
+      label: "TOTAL ITEMS",
+      value: formatQty(dayQty),
+    };
+  }
+
+  return {
+    label: "TOTAL QUANTITY",
+    value: entries
+      .map(([unit, qty]) =>
+        formatItemQty(
+          {
+            unit,
+            qty: Number(qty.toFixed(6)),
+          },
+          false
+        )
+      )
+      .join(" · "),
+  };
+}, [dayItems, dayQty, showBU]);
+
+const purchaseHtml = () =>
+  toHtml(
+    `Purchase ${active.invoiceNo} · ${active.customer} · ${formatDate(active.date)}`,
+    active.items,
+    [
+      ["Discount", rupee(active.discount)],
+      ["Total", rupee(active.total)],
+      ["Paid", rupee(active.paid)],
+    ],
+    showBU
+  );
+
+  const printPurchase = async () => {
+  try {
+    const receipt = buildReceipt({
+      company,
+      user,
+      customer: {
+        name: active.companyName || active.customer,
+        contact_no_1: active.raw.vendor_id?.contact_no_1 || "",
+      },
+      sale: { invoice_no: active.invoiceNo },
+      cartItems: active.items.map((i) => ({ ...i, product_name: i.name, price: i.rate })),
+      paymentMode: active.paid > 0 ? active.raw.payment_method || "" : "Credit",
+      subtotal: active.total + active.discount - active.tax,
+      discountValue: active.discount,
+      tax: active.tax,
+      invoiceAmount: active.total,
+      previousOutstanding: 0,
+      totalPayable: active.total,
+      amountPaid: active.paid,
+    });
+
+    const outcome = await printReceipt({
+      ...receipt,
+      invoiceDate: active.date,
+      grandTotal: active.total,
+      isReprint: true,
+      upiEnabled: false,
+      upiId: "",
+    });
+
+    if (!outcome?.success) throw new Error(outcome?.error?.message || "Unable to print.");
+  } catch (e) {
+    Alert.alert("Print Failed", e.message);
+  }
+};
+
+const printSummary = async () => {
+  if (!dayItems.length) {
+    return Alert.alert(
+      "No Purchases",
+      "There is nothing to print for this date."
+    );
+  }
+
+  try {
+    const result = await printDailyPurchaseSummary({
+      date: dateKey(summaryDate),
+
+      items: dayItems.map((item) => ({
+        ...item,
+        unit: normalizeUOM(item.unit),
+        showBagsUnits: showBU,
+        qty: Number(item.qty || 0),
+        rate: Number(item.rate || 0),
+        amount: Number(item.amount || 0),
+      })),
+
+      totalItems: dayQty,
+      totalPurchases: dayTotal,
+      totalSales: dayTotal,
+
+      receipt_size: company?.receipt_size || "58mm",
+      show_bags_units: showBU,
+    });
+
+    if (!result?.success) {
+      throw new Error(
+        result?.error?.message ||
+          "Unable to print purchase summary."
+      );
+    }
+  } catch (e) {
+    Alert.alert(
+      "Print Failed",
+      e?.message || "Unable to print purchase summary."
+    );
+  }
+};
 
   const share = async () => {
     try {
@@ -276,11 +531,11 @@ export default function PurchaseListScreen({ onMenuPress, onPay, onEdit, onDelet
 
                 <Text style={styles.sectionHeading}>Item Summary</Text>
                 <View style={styles.itemTableCard}>
-                  <ItemTable
-                    items={active.items}
-                    showSize={company?.show_size !== false}
-                    showBU={company?.show_bags_units !== false}
-                  />
+                <ItemTable
+  items={active.items}
+  showSize={showSize}
+  showBU={showBU}
+/>
                 </View>
 
                 <Text style={styles.sectionHeading}>Purchase Summary</Text>
@@ -308,7 +563,7 @@ export default function PurchaseListScreen({ onMenuPress, onPay, onEdit, onDelet
                 >
                   <Text style={styles.footerTextBtnLabel}>Pay</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.footerTextBtn} onPress={() => print(purchaseHtml())}>
+               <TouchableOpacity style={styles.footerTextBtn} onPress={printPurchase}>
                   <Text style={styles.footerTextBtnLabel}>Print</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.footerTextBtn} onPress={share}>
@@ -400,19 +655,12 @@ export default function PurchaseListScreen({ onMenuPress, onPay, onEdit, onDelet
               <Text style={styles.dailySummaryChangeBtnText}>Change</Text>
             </TouchableOpacity>
           </View>
-          <View style={styles.dailySummaryActionRow}>
-            <TouchableOpacity
-              style={styles.dailySummaryPrintBtn}
-              onPress={() =>
-                dayItems.length
-                  ? print(toHtml(`Purchases ${formatDateLong(summaryDate)}`, dayItems, [["Total items", dayQty], ["Total", rupee(dayTotal)]]))
-                  : Alert.alert("No Purchases", "There is nothing to print for this date.")
-              }
-            >
-              <Icon name="printer-outline" size={17} color={colors.primary} />
-              <Text style={styles.dailySummaryPrintBtnText}>Print</Text>
-            </TouchableOpacity>
-          </View>
+       <View style={styles.dailySummaryActionRow}>
+  <TouchableOpacity style={styles.dailySummaryPrintBtn} onPress={printSummary}>
+    <Icon name="printer-outline" size={17} color={colors.primary} />
+    <Text style={styles.dailySummaryPrintBtnText}>Print</Text>
+  </TouchableOpacity>
+</View>
           <View style={[styles.dailySummaryBody, { flex: 1 }]}>
             <ScrollView style={{ flex: 1 }}>
               {!dayItems.length && <Text style={styles.dailySummaryEmptyText}>No purchases found for this date.</Text>}
@@ -420,20 +668,44 @@ export default function PurchaseListScreen({ onMenuPress, onPay, onEdit, onDelet
                 <View key={i.id} style={styles.dailySummaryItemRow}>
                   <Text style={styles.dailySummaryItemName} numberOfLines={1}>{i.name}</Text>
                   <View style={styles.dailySummaryItemBottomLine}>
-                    <Text style={styles.dailySummaryItemQtyRate}>{i.qty} × {rupee(i.rate)}</Text>
+                    <Text style={styles.dailySummaryItemQtyRate}>
+  {formatItemQty(i, showBU)}
+  {" × "}
+  {formatItemRate(i, showBU)}
+</Text>
                     <Text style={styles.dailySummaryItemAmount}>{rupee(i.amount)}</Text>
                   </View>
                 </View>
               ))}
             </ScrollView>
-            <View style={styles.dailySummaryTotalsBox}>
-              {[["TOTAL ITEMS", dayQty], ["TOTAL PURCHASES", rupee(dayTotal)]].map(([l, v]) => (
-                <View key={l} style={styles.dailySummaryTotalsRow}>
-                  <Text style={styles.dailySummaryTotalsLabel}>{l}</Text>
-                  <Text style={styles.dailySummaryTotalsValue}>{v}</Text>
-                </View>
-              ))}
-            </View>
+      <View style={styles.dailySummaryTotalsBox}>
+  {[
+    [dailyQuantity.label, dailyQuantity.value],
+    ["TOTAL PURCHASES", rupee(dayTotal)],
+  ].map(([l, v]) => (
+    <View
+      key={l}
+      style={styles.dailySummaryTotalsRow}
+    >
+      <Text style={styles.dailySummaryTotalsLabel}>
+        {l}
+      </Text>
+
+      <Text
+        style={[
+          styles.dailySummaryTotalsValue,
+          {
+            flex: 1,
+            textAlign: "right",
+            marginLeft: 12,
+          },
+        ]}
+      >
+        {v}
+      </Text>
+    </View>
+  ))}
+</View>
           </View>
         </SafeAreaView>
       </Animated.View>

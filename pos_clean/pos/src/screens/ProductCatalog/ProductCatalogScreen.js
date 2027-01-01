@@ -24,7 +24,10 @@ import {
 import {
   printBarcodeTest
 } from "../../services/printer";
-
+import {
+  normalizeUOM,
+  isMeasurementUnit,
+} from "../../utils/quantityUtils";
 
 
 import LoadingProducts from "../../components/LoadingProducts";
@@ -44,6 +47,43 @@ import {
 // ════════════════════════════════════════════════════════════════════════════
 
 const ALL_CATEGORY = { _id: "__all__", category: "All" };
+
+const formatCatalogQty = (value) => {
+  const qty = Number(value ?? 0);
+
+  if (!Number.isFinite(qty)) return "0";
+
+  return String(Number(qty.toFixed(6)));
+};
+
+const formatStockQty = (value, product) => {
+  const unit = normalizeUOM(product?.unit);
+  const qty = formatCatalogQty(value);
+
+  return unit === "PCS" ? qty : `${qty} ${unit}`;
+};
+
+const formatCatalogPrice = (value, product) => {
+  const unit = normalizeUOM(product?.unit);
+  const amount = Number(value ?? 0);
+
+  const price = Number.isFinite(amount)
+    ? String(Number(amount.toFixed(2)))
+    : "0";
+
+  return unit === "PCS"
+    ? `₹${price}`
+    : `₹${price}/${unit}`;
+};
+
+const formatScanQty = (value, product) => {
+  const unit = normalizeUOM(product?.unit);
+  const qty = formatCatalogQty(value);
+
+  return isMeasurementUnit(unit)
+    ? `×${qty} ${unit}`
+    : `×${qty}`;
+};
 
 const CARD_COLUMNS = 8;
 const SCREEN_WIDTH = Dimensions.get("window").width;
@@ -164,8 +204,15 @@ const apm = StyleSheet.create({
 // ════════════════════════════════════════════════════════════════════════════
 
 const MiniProductCard = React.memo(({ item, onPress, onImageChange, onPrint }) => {
-   const qty = Number(item.stock ?? item.total_stock ?? 0);
-  const mrp      = Number(item.salePrice || item.price || 0).toFixed(0);
+  const qty = Number(item.stock ?? item.total_stock ?? 0);
+
+  const mrp = formatCatalogPrice(
+    item.salePrice ?? item.price ?? 0,
+    item
+  );
+
+  const stockLabel = formatStockQty(qty, item);
+
   const inactive = item.is_active === false;
 
 
@@ -197,14 +244,22 @@ const MiniProductCard = React.memo(({ item, onPress, onImageChange, onPrint }) =
       </Text>
 
       {/* Price */}
-      <Text style={[mc.price, inactive && mc.priceInactive]} numberOfLines={1}>
-        ₹{mrp}
-      </Text>
+ <Text
+  style={[mc.price, inactive && mc.priceInactive]}
+  numberOfLines={1}
+  adjustsFontSizeToFit
+>
+  {mrp}
+</Text>
 
       {/* Stock pill */}
       <View style={[mc.stockPill, { backgroundColor: inactive ? "#F1F5F9" : stockBg(qty) }]}>
         <Text style={[mc.stockText, { color: inactive ? "#94A3B8" : stockColor(qty) }]}>
-          {qty === 0 ? "Out" : qty < 10 ? `Low · ${qty}` : qty}
+       {qty === 0
+  ? "Out"
+  : qty < 10
+    ? `Low · ${stockLabel}`
+    : stockLabel}
         </Text>
       </View>
 
@@ -269,6 +324,7 @@ printText: {
 // ════════════════════════════════════════════════════════════════════════════
 
 const ProductCatalogScreen = ({
+  readOnly = false,
   products,
   refreshProducts,
   searchValue = "",
@@ -322,11 +378,13 @@ const handlePrintLabel = async (product) => {
 };
 
 const loadAllProducts = useCallback(async () => {
+  if (readOnly) return;
+
   try {
     const data = await fetchProducts();
     setAllProducts(data || []);
   } catch {}
-}, []);
+}, [readOnly]);
 
 useEffect(() => { loadAllProducts(); }, [loadAllProducts]);
 
@@ -339,7 +397,7 @@ const onRefresh = useCallback(async () => {
   } finally {
     setRefreshing(false);
   }
-}, [refreshProducts, loadAllProducts, refreshCategories]);
+}, [refreshProducts, loadAllProducts,readOnly, refreshCategories]);
 
   // ── Filtered list ────────────────────────────────────────────────────────
 
@@ -375,8 +433,11 @@ const filteredProducts = useMemo(() => {
   // ── Handlers ─────────────────────────────────────────────────────────────
 
 const handleSaveProduct = useCallback(
-  async (formData, editingProductId) => {
-    if (editingProductId) {
+  
+async (formData, editingProductId) => {
+  if (readOnly) return;
+
+  if (editingProductId) {
       await updateProduct(editingProductId, formData);
     } else {
       await createProduct(formData);
@@ -387,7 +448,11 @@ const handleSaveProduct = useCallback(
   },
   [refreshProducts, loadAllProducts]
 );
+
+
 const handleImageChange = useCallback(async (productId, newUri) => {
+  if (readOnly) return;
+
   try {
     const base64 = await FileSystem.readAsStringAsync(newUri, {
       encoding: "base64",
@@ -430,8 +495,10 @@ await loadAllProducts();
 }, [refreshProducts, loadAllProducts]);
 
 const handleAssignProducts = useCallback(
-  async (productsToAssign) => {
-    try {
+async (productsToAssign) => {
+  if (readOnly) return;
+
+  try {
       await Promise.all(
         productsToAssign.map((p) =>
           updateProduct(p._id, { category_id: selectedCategory._id })
@@ -443,15 +510,17 @@ const handleAssignProducts = useCallback(
       Alert.alert("Error", "Failed to assign products to this category.");
     }
   },
-  [selectedCategory._id, refreshProducts, loadAllProducts]
+[selectedCategory._id, refreshProducts, loadAllProducts, readOnly]
 );
 
 const handleCategorySelect = (cat) => {
   onCategoryChange?.(cat);
 };
 
-  const handleAdd = () => {
-    if (selectedCategory._id !== ALL_CATEGORY._id) {
+const handleAdd = () => {
+  if (readOnly) return;
+
+  if (selectedCategory._id !== ALL_CATEGORY._id) {
       setAssignModalOpen(true);
       return;
     }
@@ -464,6 +533,8 @@ const handleCategorySelect = (cat) => {
   };
 
   const handleRowPress = (product) => {
+      if (readOnly) return;
+
     onOpenProductForm({
       product,
       categories,
@@ -485,9 +556,11 @@ const renderCategoryTab = ({ item }) => {
       <TouchableOpacity
         style={[styles.tab, isActive && styles.tabActive]}
         onPress={() => handleCategorySelect(item)}
-        onLongPress={() => {
-          if (!isAllTab) onEditCategory(item);
-        }}
+      onLongPress={() => {
+  if (!readOnly && !isAllTab) {
+    onEditCategory(item);
+  }
+}}
         delayLongPress={350}
         activeOpacity={0.75}
       >
@@ -501,22 +574,35 @@ const renderCategoryTab = ({ item }) => {
   // ── Render: table row (All tab) ──────────────────────────────────────────
 
 const renderTableRow = useCallback(({ item, index }) => {
-    const qty = Number(item.stock ?? item.total_stock ?? 0);
-    console.log("PRODUCT STOCK DEBUG:", item.product, {
-  stock: item.stock,
-  total_stock: item.total_stock,
-  id: item._id,
-});
-    const mrp       = Number(item.salePrice || item.price || 0).toFixed(0);
-    const purchasePrice = Number(item.purchase_price ?? 0).toFixed(0);
-    const stockIn =
-  item.opening_stock ??
-  item.stock_in ??
-  item.stockIn ??
-  0;
-    const stockOut  = item.stock_out   ?? item.stockOut   ?? 0;
-    const barcodeQty= item.barcode_qty ?? item.barcodeQty ?? 1;
-    const inactive  = item.is_active === false;
+  const qty = Number(item.stock ?? item.total_stock ?? 0);
+
+  const mrp = formatCatalogPrice(
+    item.salePrice ?? item.price ?? 0,
+    item
+  );
+
+  const purchasePrice = formatCatalogPrice(
+    item.purchase_price ?? 0,
+    item
+  );
+
+  const stockIn =
+    item.opening_stock ??
+    item.stock_in ??
+    item.stockIn ??
+    0;
+
+  const stockOut =
+    item.stock_out ??
+    item.stockOut ??
+    0;
+
+  const barcodeQty =
+    item.barcode_qty ??
+    item.barcodeQty ??
+    1;
+
+  const inactive = item.is_active === false;
 
     return (
       <TouchableOpacity
@@ -537,23 +623,63 @@ const renderTableRow = useCallback(({ item, index }) => {
 
         <Text style={[styles.colCell, inactive && styles.colCellInactive]}>{item.type || "—"}</Text>
         <Text style={[styles.colCell, inactive && styles.colCellInactive]}>{item.size || "—"}</Text>
-<Text style={[styles.colCell, inactive && styles.colCellInactive]}>
-  ₹{mrp}
+<Text
+  style={[styles.colCell, inactive && styles.colCellInactive]}
+  numberOfLines={1}
+  adjustsFontSizeToFit
+>
+  {mrp}
 </Text>
-<Text style={[styles.colCell, inactive && styles.colCellInactive]}>
-  ₹{purchasePrice}
+
+<Text
+  style={[styles.colCell, inactive && styles.colCellInactive]}
+  numberOfLines={1}
+  adjustsFontSizeToFit
+>
+  {purchasePrice}
 </Text>
-<Text style={[styles.colCell, inactive && styles.colCellInactive]}>
-  {stockIn}
+
+<Text
+  style={[styles.colCell, inactive && styles.colCellInactive]}
+  numberOfLines={1}
+  adjustsFontSizeToFit
+>
+  {formatStockQty(stockIn, item)}
 </Text>
-        <Text style={[styles.colCell, inactive && styles.colCellInactive]}>{stockOut}</Text>
-        <Text style={[styles.colStock, inactive ? styles.colCellInactive : { color: stockColor(qty) }]}>
-          {qty}
-        </Text>
+
+<Text
+  style={[styles.colCell, inactive && styles.colCellInactive]}
+  numberOfLines={1}
+  adjustsFontSizeToFit
+>
+  {formatStockQty(stockOut, item)}
+</Text>
+
+<Text
+  style={[
+    styles.colStock,
+    inactive
+      ? styles.colCellInactive
+      : { color: stockColor(qty) },
+  ]}
+  numberOfLines={1}
+  adjustsFontSizeToFit
+>
+  {formatStockQty(qty, item)}
+</Text>
 
         <View style={styles.colScanQtyWrap}>
           <View style={[styles.scanQtyPill, inactive && styles.scanQtyPillInactive]}>
-            <Text style={[styles.scanQtyText, inactive && styles.scanQtyTextInactive]}>×{barcodeQty}</Text>
+          <Text
+  style={[
+    styles.scanQtyText,
+    inactive && styles.scanQtyTextInactive,
+  ]}
+  numberOfLines={1}
+  adjustsFontSizeToFit
+>
+  {formatScanQty(barcodeQty, item)}
+</Text>
           </View>
         </View>
       </TouchableOpacity>
@@ -577,9 +703,22 @@ const renderMiniCard = useCallback(({ item }) => (
 
   const renderMainContent = () => {
 
-    if (products.length === 0 && isAllTab) {
-      return <EmptyProduct onAdd={handleAdd} />;
-    }
+  if (products.length === 0 && isAllTab) {
+  if (readOnly) {
+    return (
+      <View style={styles.noResults}>
+        <MaterialCommunityIcons
+          name="package-variant-closed"
+          size={48}
+          color="#CBD5E1"
+        />
+        <Text style={styles.noResultsText}>No products found</Text>
+      </View>
+    );
+  }
+
+  return <EmptyProduct onAdd={handleAdd} />;
+}
 
     // ── Category tab → compact card grid ─────────────────────────────────
     if (!isAllTab) {
@@ -588,12 +727,14 @@ const renderMiniCard = useCallback(({ item }) => (
           <View style={styles.noResults}>
             <MaterialCommunityIcons name="package-variant-closed" size={48} color="#E2E8F0" />
             <Text style={styles.noResultsText}>No products in this category</Text>
-            <TouchableOpacity
-              style={styles.assignCta}
-              onPress={() => setAssignModalOpen(true)}
-            >
-              <Text style={styles.assignCtaText}>Add products</Text>
-            </TouchableOpacity>
+          {!readOnly && (
+  <TouchableOpacity
+    style={styles.assignCta}
+    onPress={() => setAssignModalOpen(true)}
+  >
+    <Text style={styles.assignCtaText}>Add products</Text>
+  </TouchableOpacity>
+)}
           </View>
         );
       }
@@ -651,6 +792,7 @@ const renderMiniCard = useCallback(({ item }) => (
 
   return (
 <SafeAreaView style={styles.safeArea}>
+  {!readOnly && (
 <Header
   title="Products"
   leftWidth={380}
@@ -663,7 +805,8 @@ const renderMiniCard = useCallback(({ item }) => (
   hideHeldCarts
   hideViewHeldCarts
   hideMore
-  hideAdd={false}
+ hideAdd={readOnly}
+ 
   onAddPress={handleAdd}
   addLabel={
     isAllTab
@@ -671,6 +814,7 @@ const renderMiniCard = useCallback(({ item }) => (
       : `Add to ${selectedCategory.category || selectedCategory.category_name}`
   }
 />
+)}
 
   <View style={styles.screen}>
 
@@ -685,23 +829,24 @@ const renderMiniCard = useCallback(({ item }) => (
     contentContainerStyle={styles.tabList}
     style={styles.tabScroll}
   />
+{!readOnly && (
+  <TouchableOpacity
+    style={styles.addCategoryBtn}
+    onPress={onAddCategory}
+    activeOpacity={0.8}
+    testID="add-category-button"
+  >
+    <MaterialCommunityIcons
+      name="plus"
+      size={18}
+      color="#FFFFFF"
+    />
 
-<TouchableOpacity
-  style={styles.addCategoryBtn}
-  onPress={onAddCategory}
-  activeOpacity={0.8}
-  testID="add-category-button"
->
-  <MaterialCommunityIcons
-    name="plus"
-    size={18}
-    color="#FFFFFF"
-  />
-
-  <Text style={styles.addCategoryText}>
-    Add Category
-  </Text>
-</TouchableOpacity>
+    <Text style={styles.addCategoryText}>
+      Add Category
+    </Text>
+  </TouchableOpacity>
+)}
 </View>
 
         <View style={styles.divider} />
@@ -717,14 +862,16 @@ const renderMiniCard = useCallback(({ item }) => (
       </View>
 
       {/* Assign product modal — triggered by header Add button on category tabs */}
-<AssignProductModal
-  visible={assignModalOpen}
-  allProducts={allProducts}
-  currentCategoryId={selectedCategory._id}
-  categoryName={selectedCategory.category || selectedCategory.category_name}
-  onAssign={handleAssignProducts}
-  onClose={() => setAssignModalOpen(false)}
-/>
+{!readOnly && (
+  <AssignProductModal
+    visible={assignModalOpen}
+    allProducts={allProducts}
+    currentCategoryId={selectedCategory._id}
+    categoryName={selectedCategory.category || selectedCategory.category_name}
+    onAssign={handleAssignProducts}
+    onClose={() => setAssignModalOpen(false)}
+  />
+)}
 
     </SafeAreaView>
   );

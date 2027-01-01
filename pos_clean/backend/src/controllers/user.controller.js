@@ -76,7 +76,7 @@ const company_id = req.user.company_id;
       address: address || "",
       city: city || "",
       state: state || "",
-      role: role || "ADMIN",
+      role: role === "MANAGER" ? "MANAGER" : "ADMIN",
       active: true,
     });
 

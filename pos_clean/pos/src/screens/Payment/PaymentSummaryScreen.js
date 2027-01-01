@@ -20,6 +20,11 @@ import { useAuth } from "../../context/AuthContext";
 import { buildReceipt } from "../../utils/buildReceipt";
 import { createPurchase } from "../../api/purchase";
 import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  QUANTITY_MODE,
+  getProductUOM,
+  getQuantityMode,
+} from "../../utils/quantityUtils";
 
 const MAX_CONTENT_WIDTH = 720;
 
@@ -248,8 +253,27 @@ const payload = {
   total_amount: discountedGrandTotal,
   transportation_details: transportationDetails,
 
-  items: cartItems.map((item) => {
-    const qty = Number(item.qty) || 0;
+items: cartItems.map((item) => {
+  const qty = Number(item.qty);
+
+  const baseUOM = getProductUOM(item);
+
+  const quantityMode = getQuantityMode(
+    item,
+    company?.show_bags_units !== false
+  );
+
+  const useBagsUnits =
+    !isCalculatorSale &&
+    quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
+  if (!Number.isFinite(qty) || qty <= 0) {
+    throw new Error(
+      `Invalid quantity for product: ${
+        item.product || item.name || "Unknown"
+      }`
+    );
+  }
 
     const rate = Number(
       item.price ??
@@ -265,23 +289,48 @@ const payload = {
       );
     }
 
-    const saleItem = {
-      product_name:
-        item.product || item.name || item.product_name || "",
-      description: item.description || "",
-      qty,
-      rate,
-      amount: qty * rate,
-      unit: item.unit || "PCS",
-      hsn: isCalculatorSale ? "" : item.hsn || "",
-      gst_rate: 0,
-      bags: Number(item.bags) || 0,
-            units_per_bag: Number(item.units_per_bag) || 0,
-      discount_type: item.discount_type || "amount",
-      discount_value: item.discount_amount > 0 ? Number(item.discount_value) || 0 : 0,
-      discount_amount: Number(item.discount_amount) || 0,
-  
-    };
+ const saleItem = {
+  product_name:
+    item.product ||
+    item.name ||
+    item.product_name ||
+    "",
+
+  description: item.description || "",
+
+  qty,
+  rate,
+  amount: qty * rate,
+
+  unit: isCalculatorSale
+    ? item.unit || "PCS"
+    : baseUOM,
+
+  hsn: isCalculatorSale
+    ? ""
+    : item.hsn || "",
+
+  gst_rate: 0,
+
+  bags: useBagsUnits
+    ? Number(item.bags) || 0
+    : 0,
+
+  units_per_bag: useBagsUnits
+    ? Number(item.units_per_bag) || 0
+    : 0,
+
+  discount_type:
+    item.discount_type || "amount",
+
+  discount_value:
+    item.discount_amount > 0
+      ? Number(item.discount_value) || 0
+      : 0,
+
+  discount_amount:
+    Number(item.discount_amount) || 0,
+};
 
     // Product ID is included only for PRODUCT sales.
     if (!isCalculatorSale) {
@@ -323,11 +372,12 @@ const payload = {
       });
     } catch (error) {
       console.log("❌ SAVE CREDIT ORDER ERROR:", error?.response?.data || error);
-      Alert.alert(
-        "Unable to Save Order",
-        error?.response?.data?.message ||
-          "Something went wrong while saving the order."
-      );
+    Alert.alert(
+  "Unable to Save Order",
+  error?.response?.data?.message ||
+    error?.message ||
+    "Something went wrong while saving the order."
+);
     } finally {
       setSavingOrder(false);
     }

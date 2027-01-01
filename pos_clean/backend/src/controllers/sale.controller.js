@@ -11,6 +11,26 @@ import mongoose from "mongoose";
 import Payment from "../models/payment.model.js";
 import Refund from "../models/refund.model.js";
 import StockManagement from "../models/stock_management.model.js";
+const MEASUREMENT_UNITS = new Set([
+  "KG",
+  "G",
+  "L",
+  "ML",
+  "M",
+  "CM",
+]);
+
+const normalizeUOM = (unit) =>
+  String(unit ?? "").trim().toUpperCase() || "PCS";
+
+const isMeasurementUnit = (unit) =>
+  MEASUREMENT_UNITS.has(normalizeUOM(unit));
+
+const roundQty = (value) =>
+  Number(Number(value).toFixed(6));
+
+const roundMoney = (value) =>
+  Number(Number(value).toFixed(2));
 
 
 export const createSale = async (req, res) => {
@@ -90,21 +110,73 @@ export const createSale = async (req, res) => {
     const productMap = new Map(products.map((p) => [String(p._id), p]));
     const stockMap = new Map(stocks.map((s) => [String(s.product_id), s]));
 
-    // Check products and stock BEFORE creating the sale
-    for (const id of productIds) {
-      if (!productMap.has(id)) return fail(404, "Product not found");
-      if (!stockMap.has(id)) return fail(409, `Stock record not found for product ${id}`);
+// Check products and stock BEFORE creating the sale
+for (const id of productIds) {
+  if (!productMap.has(id)) {
+    return fail(404, "Product not found");
+  }
+
+  if (!stockMap.has(id)) {
+    return fail(
+      409,
+      `Stock record not found for product ${id}`
+    );
+  }
+}
+
+// Validate measurement quantities
+if (sale_mode === "PRODUCT") {
+  for (const item of items) {
+    const product = productMap.get(
+      String(item.product_id)
+    );
+
+    const unit = normalizeUOM(product?.unit);
+    const qty = Number(item.qty);
+
+    if (isMeasurementUnit(unit)) {
+      if (
+        item.unit &&
+        normalizeUOM(item.unit) !== unit
+      ) {
+        return fail(
+          400,
+          `Quantity must be submitted in ${unit} for ${product.product}`
+        );
+      }
+
+      if (roundQty(qty) !== qty) {
+        return fail(
+          400,
+          "Measurement quantity supports up to 6 decimal places"
+        );
+      }
     }
+  }
+}
 
     // 3. Prepare items
     let subtotal = 0;
 
-    const preparedItems = items.map((item) => {
-      const product = productMap.get(String(item.product_id));
-      const qty = Number(item.qty);
-      const rate = Number(item.rate);
-      const amount = qty * rate;
-      subtotal += amount;
+const preparedItems = items.map((item) => {
+  const product = productMap.get(String(item.product_id));
+
+  const unit =
+    sale_mode === "PRODUCT"
+      ? normalizeUOM(product?.unit)
+      : normalizeUOM(item.unit);
+
+  const useBagsUnits =
+    sale_mode === "PRODUCT" &&
+    company.show_bags_units !== false &&
+    !isMeasurementUnit(unit);
+
+  const qty = Number(item.qty);
+  const rate = Number(item.rate);
+
+  const amount = roundMoney(qty * rate);
+
+  subtotal += amount;
 
       return {
         company_id: companyId,
@@ -121,21 +193,34 @@ export const createSale = async (req, res) => {
           product?.size_name || product?.variant_size || "",
         description: item.description || "",
         qty,
-        bags: Number(item.bags) || 0,
-        units_per_bag: Number(item.units_per_bag) || 0,
+    bags: useBagsUnits
+  ? Number(item.bags) || 0
+  : 0,
+
+units_per_bag: useBagsUnits
+  ? Number(item.units_per_bag) || 0
+  : 0,
         rate,
         amount,
         discount_type: item.discount_type === "percent" ? "percent" : "amount",
         discount_value: Math.max(0, Number(item.discount_value) || 0),
         discount_amount: Math.min(amount, Math.max(0, Number(item.discount_amount) || 0)),
-        unit: item.unit || "",
+      unit,
         hsn: item.hsn || "",
         gst_rate: 0,
       };
     });
 
-    if (discount > subtotal) return fail(400, "Discount cannot be greater than subtotal");
-    const totalAmount = Number((subtotal - discount).toFixed(2));
+  subtotal = roundMoney(subtotal);
+
+if (discount > subtotal) {
+  return fail(
+    400,
+    "Discount cannot be greater than subtotal"
+  );
+}
+
+const totalAmount = roundMoney(subtotal - discount);
 
     // 4. Previous outstanding
     const getPreviousOutstanding = async () => {
@@ -210,7 +295,10 @@ export const createSale = async (req, res) => {
     if (sale_mode === "PRODUCT") {
       for (const item of preparedItems) {
         const key = String(item.product_id);
-        soldQty.set(key, (soldQty.get(key) || 0) + item.qty);
+       soldQty.set(
+  key,
+  roundQty((soldQty.get(key) || 0) + item.qty)
+);
       }
     }
 
@@ -218,7 +306,9 @@ export const createSale = async (req, res) => {
       SaleItem.insertMany(preparedItems.map((item) => ({ ...item, sale_id: sale._id }))),
       ...[...soldQty].map(([id, qty]) => {
         const stock = stockMap.get(id);
-        stock.out = Number(stock.out || 0) + qty;
+      stock.out = roundQty(
+  Number(stock.out || 0) + qty
+);
         return stock.save(); // keeps the model's total_stock calculation
       }),
     ];
@@ -315,7 +405,7 @@ export const getSales = async (req, res) => {
       company_id: companyId,
       sale_id: { $in: saleIds },
     })
-     .populate("product_id", "product type size")
+   .populate("product_id", "product type size unit")
       .lean()
   : [];
 
@@ -331,6 +421,11 @@ return {
 
   // Keep product_id as an ID for the frontend
   product_id: product?._id || item.product_id || null,
+
+  unit: normalizeUOM(
+  String(item.unit ?? "").trim() ||
+    product?.unit
+),
 
   // Product name: saved snapshot first, current product as fallback
   product_name:
@@ -569,11 +664,13 @@ if (allocations.length > 0 || returnAllocations.length > 0) {
 
         const productId = item.product_id.toString();
 
-        quantitiesByProduct.set(
-          productId,
-          (quantitiesByProduct.get(productId) || 0) +
-            Number(item.qty || 0)
-        );
+     quantitiesByProduct.set(
+  productId,
+  roundQty(
+    (quantitiesByProduct.get(productId) || 0) +
+      Number(item.qty || 0)
+  )
+);
       }
 
       // Validate every stock record before changing anything
@@ -591,7 +688,7 @@ if (allocations.length > 0 || returnAllocations.length > 0) {
           });
         }
 
-        if (Number(stock.out || 0) < qty) {
+       if (roundQty(Number(stock.out || 0) - qty) < 0) {
           return res.status(409).json({
             success: false,
             message:
@@ -605,7 +702,9 @@ if (allocations.length > 0 || returnAllocations.length > 0) {
 
     // Restore stock before removing the invoice
     for (const { stock, qty } of stockUpdates) {
-      stock.out = Number(stock.out || 0) - qty;
+      stock.out = roundQty(
+  Number(stock.out || 0) - qty
+);
       await stock.save();
     }
 
@@ -804,8 +903,41 @@ const oldOpeningBalancePayments = normalizedCustomerId
           fail(400, "product_id is not allowed for CALCULATOR sale");
         }
 
-        const amount = Number((qty * rate).toFixed(2));
-        subtotal += amount;
+const unit =
+  sale_mode === "PRODUCT"
+    ? normalizeUOM(product?.unit)
+    : normalizeUOM(item.unit);
+
+const useBagsUnits =
+  sale_mode === "PRODUCT" &&
+  company.show_bags_units !== false &&
+  !isMeasurementUnit(unit);
+
+if (
+  sale_mode === "PRODUCT" &&
+  isMeasurementUnit(unit)
+) {
+  if (
+    item.unit &&
+    normalizeUOM(item.unit) !== unit
+  ) {
+    fail(
+      400,
+      `Quantity must be submitted in ${unit} for ${product.product}`
+    );
+  }
+
+  if (roundQty(qty) !== qty) {
+    fail(
+      400,
+      "Measurement quantity supports up to 6 decimal places"
+    );
+  }
+}
+
+const amount = roundMoney(qty * rate);
+
+subtotal += amount;
 
         preparedItems.push({
           company_id: companyId,
@@ -826,8 +958,13 @@ const oldOpeningBalancePayments = normalizedCustomerId
             "",
           description: item.description || "",
           qty,
-          bags: Number(item.bags) || 0,
-          units_per_bag: Number(item.units_per_bag) || 0,
+        bags: useBagsUnits
+  ? Number(item.bags) || 0
+  : 0,
+
+units_per_bag: useBagsUnits
+  ? Number(item.units_per_bag) || 0
+  : 0,
           rate,
           amount,
           // Item-wise discount
@@ -838,7 +975,7 @@ const oldOpeningBalancePayments = normalizedCustomerId
             amount,
             Math.max(0, Number(item.discount_amount) || 0)
           ),
-          unit: item.unit || "",
+       unit,
           hsn: item.hsn || "",
           gst_rate: 0,
         });
@@ -1448,20 +1585,26 @@ if (confirmRefund && Number(paymentSource.unallocated || 0) > 0) {
           if (!item.product_id) continue;
 
           const key = String(item.product_id);
-          oldQtyByProduct.set(
-            key,
-            (oldQtyByProduct.get(key) || 0) + Number(item.qty || 0)
-          );
+        oldQtyByProduct.set(
+  key,
+  roundQty(
+    (oldQtyByProduct.get(key) || 0) +
+      Number(item.qty || 0)
+  )
+);
         }
 
         for (const item of preparedItems) {
           if (!item.product_id) continue;
 
           const key = String(item.product_id);
-          newQtyByProduct.set(
-            key,
-            (newQtyByProduct.get(key) || 0) + Number(item.qty || 0)
-          );
+        newQtyByProduct.set(
+  key,
+  roundQty(
+    (newQtyByProduct.get(key) || 0) +
+      Number(item.qty || 0)
+  )
+);
         }
       }
 
@@ -1471,9 +1614,10 @@ if (confirmRefund && Number(paymentSource.unallocated || 0) > 0) {
       ]);
 
       for (const productId of productIds) {
-        const difference =
-          (newQtyByProduct.get(productId) || 0) -
-          (oldQtyByProduct.get(productId) || 0);
+     const difference = roundQty(
+  (newQtyByProduct.get(productId) || 0) -
+    (oldQtyByProduct.get(productId) || 0)
+);
 
         if (difference === 0) continue;
 
@@ -1485,13 +1629,20 @@ if (confirmRefund && Number(paymentSource.unallocated || 0) > 0) {
         if (!stock) {
           fail(409, `Stock record missing for product ${productId}.`);
         }
+const nextStockOut = roundQty(
+  Number(stock.out || 0) + difference
+);
 
-        if (Number(stock.out || 0) + difference < 0) {
-          fail(409, `Cannot safely adjust stock for product ${productId}.`);
-        }
+if (nextStockOut < 0) {
+  fail(
+    409,
+    `Cannot safely adjust stock for product ${productId}.`
+  );
+}
 
-        stock.out = Number(stock.out || 0) + difference;
-        await stock.save({ session });
+stock.out = nextStockOut;
+
+await stock.save({ session });
       }
 
       // ------------------------------------------------

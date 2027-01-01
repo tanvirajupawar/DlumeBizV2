@@ -10,10 +10,19 @@ import {
   KeyboardAvoidingView,
   ScrollView,
   Platform,
+  Alert,
 } from "react-native";
 import { COLORS, SPACING, RADIUS } from "./Colors";
 import { useAuth } from "../context/AuthContext";
 import { getLineDiscount } from "../utils/itemDiscount";
+import {
+  QUANTITY_MODE,
+  getProductUOM,
+  getQuantityMode,
+  getMeasurementOptions,
+  getBaseQuantity,
+  convertQuantity,
+} from "../utils/quantityUtils";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 /**
@@ -48,8 +57,29 @@ export default function ManageCartItemModal({
   isCalculatorMode = false,
   isReturnMode = false,
 }) {
-  const { company } = useAuth();
-const showBags = company?.show_bags_units !== false;
+const { company } = useAuth();
+
+const baseUOM = getProductUOM(item);
+
+const quantityMode = getQuantityMode(
+  item,
+  company?.show_bags_units !== false
+);
+
+const showBags =
+  !isCalculatorMode &&
+  quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
+const isMeasurementMode =
+  !isCalculatorMode &&
+  quantityMode === QUANTITY_MODE.MEASUREMENT;
+
+const isDirectMode =
+  !isCalculatorMode &&
+  quantityMode === QUANTITY_MODE.DIRECT;
+
+const measurementOptions =
+  getMeasurementOptions(baseUOM);
 const allowDiscount =
   company?.allow_item_wise_discount === true && !isReturnMode;
 const [discountType, setDiscountType] = useState("amount");
@@ -57,24 +87,83 @@ const [discountValue, setDiscountValue] = useState("");
 const [bags, setBags] = useState("0");
 const [units, setUnits] = useState("0");
 const [qty, setQty] = useState("1");
+const [measurementQty, setMeasurementQty] = useState("1");
+
+const [selectedUnit, setSelectedUnit] = useState(baseUOM);
 const [price, setPrice] = useState("0");
 const [description, setDescription] = useState("");
 useEffect(() => {
   if (!visible || !item) return;
-  setBags(String(item.bags ?? 0));
-  setUnits(
+
+  const existingQty = Number(item.qty) || 0;
+  const existingUnits = Number(item.units_per_bag) || 0;
+
+  const hasBagBreakdown =
+    Number(item.bags) > 0 && existingUnits > 0;
+
+  setBags(
     String(
       showBags
-        ? item.units_per_bag ?? 0
-        : Number(item.qty) || Number(item.units_per_bag) || 1
+        ? hasBagBreakdown
+          ? item.bags
+          : 1
+        : 0
     )
   );
-  setDiscountType(item.discount_type || "amount");
-setDiscountValue(item.discount_value ? String(item.discount_value) : "");
+
+  setUnits(
+    String(
+      showBags && hasBagBreakdown
+        ? existingUnits
+        : existingQty
+    )
+  );
+
   setQty(String(item.qty ?? 1));
+
+  // Initialize measurement quantity
+  const smallerUnits = {
+    KG: "G",
+    L: "ML",
+    M: "CM",
+  };
+
+  const initialUnit =
+    existingQty > 0 &&
+    existingQty < 1 &&
+    smallerUnits[baseUOM]
+      ? smallerUnits[baseUOM]
+      : baseUOM;
+
+  setSelectedUnit(initialUnit);
+
+  setMeasurementQty(
+    String(
+      Number(
+        convertQuantity(
+          existingQty,
+          baseUOM,
+          initialUnit
+        ).toFixed(6)
+      )
+    )
+  );
+
+  setDiscountType(item.discount_type || "amount");
+
+  setDiscountValue(
+    item.discount_value
+      ? String(item.discount_value)
+      : ""
+  );
+
   setPrice(String(item.price ?? 0));
-  setDescription(item.description ?? item.note ?? "");
-}, [visible, item?.id, showBags]);
+
+  setDescription(
+    item.description ?? item.note ?? ""
+  );
+
+}, [visible, item, showBags, baseUOM]);
 
   if (!item) return null;
   const itemName = item.name || item.product || item.product_name || "Item";
@@ -86,12 +175,90 @@ const stepValue = (setter, delta) => {
   });
 };
 
+const cleanDecimal = (value) => {
+  const cleaned = value.replace(/[^0-9.]/g, "");
+  const parts = cleaned.split(".");
+
+  return parts.length > 1
+    ? `${parts[0]}.${parts.slice(1).join("")}`
+    : cleaned;
+};
+
+const handleUnitChange = (nextUnit) => {
+  if (nextUnit === selectedUnit) return;
+
+  if (measurementQty.trim() === "") {
+    setSelectedUnit(nextUnit);
+    return;
+  }
+
+  const converted = convertQuantity(
+    Number(measurementQty) || 0,
+    selectedUnit,
+    nextUnit
+  );
+
+  setMeasurementQty(
+    String(Number(converted.toFixed(6)))
+  );
+
+  setSelectedUnit(nextUnit);
+};
+
+const handleMeasurementPreset = (value, unit) => {
+  setMeasurementQty(String(value));
+  setSelectedUnit(unit);
+};
+
+const measurementPresets =
+  measurementOptions.includes("KG")
+    ? [
+        { value: 100, unit: "G" },
+        { value: 250, unit: "G" },
+        { value: 500, unit: "G" },
+        { value: 750, unit: "G" },
+        { value: 1, unit: "KG" },
+        { value: 2, unit: "KG" },
+        { value: 5, unit: "KG" },
+        { value: 10, unit: "KG" },
+      ]
+    : measurementOptions.includes("L")
+      ? [
+          { value: 100, unit: "ML" },
+          { value: 250, unit: "ML" },
+          { value: 500, unit: "ML" },
+          { value: 750, unit: "ML" },
+          { value: 1, unit: "L" },
+          { value: 2, unit: "L" },
+          { value: 5, unit: "L" },
+        ]
+      : measurementOptions.includes("M")
+        ? [
+            { value: 25, unit: "CM" },
+            { value: 50, unit: "CM" },
+            { value: 1, unit: "M" },
+            { value: 2, unit: "M" },
+            { value: 5, unit: "M" },
+          ]
+        : [];
+
 // Live preview, using the values currently typed in the modal
 const previewQty = isCalculatorMode
   ? parseFloat(qty) || 0
-  : showBags
-    ? (parseFloat(bags) || 0) * (parseFloat(units) || 0)
-    : parseFloat(units) || 0;
+  : isMeasurementMode
+    ? Number(
+        getBaseQuantity(
+          item,
+          Number(measurementQty) || 0,
+          measurementOptions.includes(selectedUnit)
+            ? selectedUnit
+            : baseUOM
+        ).toFixed(6)
+      )
+    : showBags
+      ? (parseFloat(bags) || 0) *
+        (parseFloat(units) || 0)
+      : Number(units) || 0;
 
 const preview = {
   qty: previewQty,
@@ -103,22 +270,69 @@ const previewGross = preview.qty * preview.price;
 const previewDiscount = getLineDiscount(preview);
 
 const handleApply = () => {
+  if (
+    !Number.isFinite(previewQty) ||
+    previewQty <= 0
+  ) {
+    Alert.alert(
+      "Invalid Quantity",
+      "Please enter a valid quantity."
+    );
+    return;
+  }
+
+  if (
+    price.trim() === "" ||
+    !Number.isFinite(Number(price)) ||
+    Number(price) < 0
+  ) {
+    Alert.alert(
+      "Invalid Price",
+      "Please enter a valid price."
+    );
+    return;
+  }
+
+  if (
+    isDirectMode &&
+    !Number.isInteger(previewQty)
+  ) {
+    Alert.alert(
+      "Invalid Quantity",
+      "Please enter a whole number."
+    );
+    return;
+  }
+
   const discountFields = allowDiscount
-    ? { discount_type: discountType, discount_value: preview.discount_value }
+    ? {
+        discount_type: discountType,
+        discount_value: preview.discount_value,
+      }
     : {};
 
   onApply?.({
-    bags: isCalculatorMode ? null : showBags ? parseFloat(bags) || 0 : 0,
-    units: isCalculatorMode ? null : parseFloat(units) || 0,
+    bags: isCalculatorMode
+      ? null
+      : showBags
+        ? parseFloat(bags) || 0
+        : 0,
+
+    units: isCalculatorMode
+      ? null
+      : showBags
+        ? parseFloat(units) || 0
+        : previewQty,
+
     qty: previewQty,
     price: preview.price,
     description,
+
     ...discountFields,
   });
-
-
-
 };
+
+
 const initial = itemName.trim().charAt(0).toUpperCase() || "?";
   return (
     <Modal
@@ -192,6 +406,91 @@ const initial = itemName.trim().charAt(0).toUpperCase() || "?";
       </Pressable>
     </View>
   </View>
+) : isMeasurementMode ? (
+  <View>
+    <Text style={styles.label}>
+      Quantity
+    </Text>
+
+    <TextInput
+      style={styles.measurementInput}
+      value={measurementQty}
+      onChangeText={(text) =>
+        setMeasurementQty(cleanDecimal(text))
+      }
+      keyboardType="decimal-pad"
+      placeholder="0"
+    />
+
+    {/* MEASUREMENT UNIT SELECTOR */}
+    <View style={styles.measurementSelector}>
+      {measurementOptions.map((unit) => {
+        const selected = selectedUnit === unit;
+
+        return (
+          <Pressable
+            key={unit}
+            onPress={() => handleUnitChange(unit)}
+            style={[
+              styles.measurementOption,
+              selected &&
+                styles.measurementOptionSelected,
+            ]}
+          >
+            <Text
+              style={[
+                styles.measurementOptionText,
+                selected &&
+                  styles.measurementOptionTextSelected,
+              ]}
+            >
+              {unit}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+
+    {/* QUICK QUANTITY PRESETS */}
+    <View style={styles.presetsRow}>
+      {measurementPresets.map((preset) => {
+        const selected =
+          selectedUnit === preset.unit &&
+          Number(measurementQty) === preset.value;
+
+        return (
+          <Pressable
+            key={`${preset.value}-${preset.unit}`}
+            onPress={() =>
+              handleMeasurementPreset(
+                preset.value,
+                preset.unit
+              )
+            }
+            style={[
+              styles.presetButton,
+              selected &&
+                styles.measurementOptionSelected,
+            ]}
+          >
+            <Text
+              style={[
+                styles.measurementOptionText,
+                selected &&
+                  styles.measurementOptionTextSelected,
+              ]}
+            >
+              {preset.value} {preset.unit}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+
+    <Text style={styles.measurementSummary}>
+      Total Quantity: {previewQty} {baseUOM}
+    </Text>
+  </View>
 ) : (
   <View style={styles.bagsUnitsRow}>
 
@@ -229,7 +528,11 @@ const initial = itemName.trim().charAt(0).toUpperCase() || "?";
 
     {/* UNITS */}
     <View style={styles.bagUnitColumn}>
-      <Text style={styles.label}>Units</Text>
+   <Text style={styles.label}>
+  {isDirectMode
+    ? `Quantity (${baseUOM})`
+    : "Units"}
+</Text>
       <View style={styles.counterRow}>
         <Pressable
           style={styles.counterBtn}
@@ -241,10 +544,16 @@ const initial = itemName.trim().charAt(0).toUpperCase() || "?";
         <TextInput
           style={styles.counterInput}
           value={units}
-          onChangeText={(text) =>
-            setUnits(text.replace(/[^0-9.]/g, ""))
-          }
-          keyboardType="numeric"
+         onChangeText={(text) =>
+  setUnits(
+    isDirectMode
+      ? text.replace(/[^0-9]/g, "")
+      : text.replace(/[^0-9.]/g, "")
+  )
+}
+keyboardType={
+  isDirectMode ? "number-pad" : "numeric"
+}
         />
 
         <Pressable
@@ -260,14 +569,34 @@ const initial = itemName.trim().charAt(0).toUpperCase() || "?";
 
                              {/* PRICE */}
                 <Text style={[styles.label, { marginTop: SPACING.xl }]}>
-                  {isCalculatorMode ? "Rate (₹)" : "Price (₹)"}
+                {isCalculatorMode
+  ? "Rate (₹)"
+  : isMeasurementMode
+    ? `Price / ${baseUOM} (₹)`
+    : "Price (₹)"}
                 </Text>
                 <TextInput
                   style={styles.underlineInput}
                   value={price}
-                  onChangeText={(text) => setPrice(text.replace(/[^0-9.]/g, ""))}
+                onChangeText={(text) => setPrice(cleanDecimal(text))}
                   keyboardType="numeric"
                 />
+
+
+                {isMeasurementMode && (
+  <View style={styles.amountPreview}>
+    <Text style={styles.amountPreviewLabel}>
+      Total Amount
+    </Text>
+
+    <Text style={styles.amountPreviewValue}>
+      ₹{previewGross.toLocaleString("en-IN", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}
+    </Text>
+  </View>
+)}
 
                 {/* DISCOUNT */}
                 {allowDiscount && (
@@ -564,5 +893,94 @@ discountSummary: {
   fontSize: 16,
   color: COLORS.textMuted,
   textAlign: "right",
+},
+measurementInput: {
+  height: 52,
+  borderWidth: 1,
+  borderColor: COLORS.divider,
+  borderRadius: RADIUS.md,
+  fontSize: 24,
+  fontWeight: "600",
+  color: COLORS.textPrimary,
+  textAlign: "center",
+  paddingHorizontal: SPACING.md,
+},
+
+measurementSelector: {
+  flexDirection: "row",
+  gap: SPACING.sm,
+  marginTop: SPACING.md,
+},
+
+measurementOption: {
+  flex: 1,
+  height: 44,
+  borderWidth: 1,
+  borderColor: COLORS.primary,
+  borderRadius: RADIUS.md,
+  justifyContent: "center",
+  alignItems: "center",
+},
+
+measurementOptionSelected: {
+  backgroundColor: COLORS.primary,
+  borderColor: COLORS.primary,
+},
+
+measurementOptionText: {
+  fontSize: 16,
+  fontWeight: "600",
+  color: COLORS.primary,
+},
+
+measurementOptionTextSelected: {
+  color: "#FFFFFF",
+},
+
+presetsRow: {
+  flexDirection: "row",
+  flexWrap: "wrap",
+  gap: SPACING.sm,
+  marginTop: SPACING.md,
+},
+
+presetButton: {
+  minWidth: 80,
+  paddingHorizontal: SPACING.md,
+  paddingVertical: SPACING.sm,
+  borderWidth: 1,
+  borderColor: COLORS.divider,
+  borderRadius: RADIUS.md,
+  alignItems: "center",
+  justifyContent: "center",
+},
+
+measurementSummary: {
+  fontSize: 16,
+  fontWeight: "600",
+  color: COLORS.textSecondary,
+  marginTop: SPACING.md,
+},
+
+amountPreview: {
+  flexDirection: "row",
+  justifyContent: "space-between",
+  alignItems: "center",
+  backgroundColor: COLORS.chipBg,
+  borderRadius: RADIUS.md,
+  padding: SPACING.md,
+  marginTop: SPACING.md,
+},
+
+amountPreviewLabel: {
+  fontSize: 16,
+  fontWeight: "600",
+  color: COLORS.textSecondary,
+},
+
+amountPreviewValue: {
+  fontSize: 22,
+  fontWeight: "700",
+  color: COLORS.textPrimary,
 },
 });

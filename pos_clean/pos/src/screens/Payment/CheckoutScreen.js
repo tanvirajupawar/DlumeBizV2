@@ -18,6 +18,11 @@ import { createPayment } from "../../api/payment";
 import { buildReceipt } from "../../utils/buildReceipt";
 import { createPurchase } from "../../api/purchase";
 import { fetchAllCustomerOutstanding } from "../../api/customer";
+import {
+  QUANTITY_MODE,
+  getProductUOM,
+  getQuantityMode,
+} from "../../utils/quantityUtils";
 
 const THEME = "#242E43";
 const MAX_CONTENT_WIDTH = 720;
@@ -98,32 +103,34 @@ export default function CheckoutScreen() {
         payment_method: option.id,
       });
 
+      const record = saved?.data || saved;
+
       navigation.replace("POSPaymentSuccess", {
         openNav: "purchases",
-        saleCompleted: saved,
+        saleCompleted: record,
         amount: paid,
         paymentMethod: option.id,
         receipt: {
           ...buildReceipt({
-            company,
+            company: companyConfig,
             user,
             customer,
             cartItems,
             saleDate,
             subtotal,
             tax,
-            sale: {
-              ...saved,
-              invoice_no: saved.purchase_no,
-              invoice_date: saved.purchase_date,
-            },
+            sale: { invoice_no: record?.purchase_no || "" },
             paymentMode: option.mode,
             discountValue: discount,
             invoiceAmount: discountedGrandTotal,
-            previousOutstanding,
-            totalPayable,
+            previousOutstanding: 0,
+            totalPayable: discountedGrandTotal,
             amountPaid: paid,
           }),
+          grandTotal: Number(discountedGrandTotal) || 0, // 58mm Bluetooth reads this
+          isReprint: true, // same as Orders: no outstanding rows
+                    upiEnabled: false,
+          upiId: "",
           customerPhone: customer?.contact_no_1 || "",
         },
       });
@@ -136,42 +143,112 @@ export default function CheckoutScreen() {
     }
   };
 
-  const buildSalePayload = () => ({
-    customer_id: customerId,
-    source: "POS",
-    sale_mode: saleMode,
-    invoice_date: saleDate || new Date().toLocaleDateString("en-CA"),
-    subtotal: Number(subtotal) || 0,
-    discount_amount: Number(discount) || 0,
-    total_amount: Number(discountedGrandTotal) || 0,
-    transportation_details: transportationDetails,
-    items: cartItems.map((item) => {
-      const qty = Number(item.qty) || 0;
-      const rate = Number(
-        item.price ?? item.salePrice ?? item.mrp ?? item.rate ?? 0
-      );
+const buildSalePayload = () => ({
+  customer_id: customerId,
+  source: "POS",
+  sale_mode: saleMode,
+  invoice_date:
+    saleDate || new Date().toLocaleDateString("en-CA"),
 
-      return {
-        ...(saleMode === "PRODUCT"
-          ? { product_id: item._id || item.id || item.product_id }
-          : {}),
-        product_name: item.product || item.name || item.product_name || "",
-        description: item.description || "",
-        qty,
-        rate,
-        amount: qty * rate,
-        unit: item.unit || "PCS",
-        hsn: item.hsn || "",
-        gst_rate: 0,
-        bags: Number(item.bags) || 0,
-        units_per_bag: Number(item.units_per_bag) || 0,
-        discount_type: item.discount_type || "amount",
-        discount_value:
-          item.discount_amount > 0 ? Number(item.discount_value) || 0 : 0,
-        discount_amount: Number(item.discount_amount) || 0,
-      };
-    }),
-  });
+  subtotal: Number(subtotal) || 0,
+  discount_amount: Number(discount) || 0,
+  total_amount: Number(discountedGrandTotal) || 0,
+  transportation_details: transportationDetails,
+
+  items: cartItems.map((item) => {
+    const qty = Number(item.qty);
+
+    const isCalculatorSale =
+      saleMode === "CALCULATOR";
+
+    const baseUOM = getProductUOM(item);
+
+    const quantityMode = getQuantityMode(
+      item,
+      companyConfig?.show_bags_units !== false
+    );
+
+    const useBagsUnits =
+      !isCalculatorSale &&
+      quantityMode === QUANTITY_MODE.BAGS_UNITS;
+
+    // Validate quantity
+    if (!Number.isFinite(qty) || qty <= 0) {
+      throw new Error(
+        `Invalid quantity for product: ${
+          item.product || item.name || "Unknown"
+        }`
+      );
+    }
+
+    const rate = Number(
+      item.price ??
+      item.salePrice ??
+      item.mrp ??
+      item.rate ??
+      0
+    );
+
+    // Validate rate
+    if (!Number.isFinite(rate) || rate < 0) {
+      throw new Error(
+        `Invalid rate for product: ${
+          item.product || item.name || "Unknown"
+        }`
+      );
+    }
+
+    return {
+      ...(saleMode === "PRODUCT"
+        ? {
+            product_id:
+              item._id || item.id || item.product_id,
+          }
+        : {}),
+
+      product_name:
+        item.product ||
+        item.name ||
+        item.product_name ||
+        "",
+
+      description: item.description || "",
+
+      qty,
+      rate,
+      amount: qty * rate,
+
+      unit: isCalculatorSale
+        ? item.unit || "PCS"
+        : baseUOM,
+
+      hsn: isCalculatorSale
+        ? ""
+        : item.hsn || "",
+
+      gst_rate: 0,
+
+      bags: useBagsUnits
+        ? Number(item.bags) || 0
+        : 0,
+
+      units_per_bag: useBagsUnits
+        ? Number(item.units_per_bag) || 0
+        : 0,
+
+      discount_type:
+        item.discount_type || "amount",
+
+      discount_value:
+        item.discount_amount > 0
+          ? Number(item.discount_value) || 0
+          : 0,
+
+      discount_amount:
+        Number(item.discount_amount) || 0,
+    };
+  }),
+});
 
   const handleSelectPayment = async (option) => {
     if (busyRef.current) return;

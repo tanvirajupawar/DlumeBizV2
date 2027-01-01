@@ -30,11 +30,21 @@ const customerReturnItemSchema = new mongoose.Schema(
       trim: true,
     },
 
-    qty: {
-      type: Number,
-      required: true,
-      min: 0.001,
-    },
+ // Returned quantity in the product's base UOM
+qty: {
+  type: Number,
+  required: true,
+  min: 0.000001,
+},
+
+
+// Snapshot of the product's base UOM at the time of return
+unit: {
+  type: String,
+  default: "PCS",
+  trim: true,
+  uppercase: true,
+},
 
     price: {
       type: Number,

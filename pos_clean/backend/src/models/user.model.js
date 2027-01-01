@@ -2,11 +2,14 @@ import mongoose from "mongoose";
 
 const userSchema = new mongoose.Schema(
   {
-    company_id: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Company",
-      required: true,
-    },
+ company_id: {
+  type: mongoose.Schema.Types.ObjectId,
+  ref: "Company",
+  required: function () {
+    return this.role !== "GROUP_ADMIN";
+  },
+  default: null,
+},
 
     name: {
       type: String,
@@ -51,11 +54,11 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
 
-    role: {
-      type: String,
-      enum: ["ADMIN", "MANAGER"],
-      default: "ADMIN",
-    },
+  role: {
+  type: String,
+  enum: ["ADMIN", "MANAGER", "GROUP_ADMIN"],
+  default: "ADMIN",
+},
 
     active: {
       type: Boolean,
@@ -79,6 +82,7 @@ userSchema.index(
   {
     unique: true,
     partialFilterExpression: {
+      company_id: { $type: "objectId" },
       phoneNumber: { $type: "string", $ne: "" },
     },
   }

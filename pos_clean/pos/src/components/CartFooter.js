@@ -26,6 +26,7 @@ const formatPrice = (n) =>
 export default function CartFooter({
   itemCount = 0,
   totalQty = 0,
+  quantitySummary = null,
 subtotal = 0,
 total = 0,
 transportationDetails = "",
@@ -73,9 +74,18 @@ const [expanded, setExpanded] = useState(false);
         style={styles.top}
         testID="cart-footer-summary-toggle"
       >
-        <Text style={styles.count}>
-          {itemCount} Items, {totalQty} Qty
-        </Text>
+      <View style={styles.countContainer}>
+  <Text style={styles.count}>
+    {itemCount} Items
+    {!quantitySummary ? `, ${totalQty} Qty` : ""}
+  </Text>
+
+  {!!quantitySummary && (
+    <Text style={styles.quantitySummary}>
+      {quantitySummary}
+    </Text>
+  )}
+</View>
         <Feather
           name={expanded ? "chevron-up" : "chevron-down"}
           size={18}
@@ -174,6 +184,17 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
   },
+  countContainer: {
+  flex: 1,
+  marginRight: SPACING.sm,
+},
+
+quantitySummary: {
+  color: COLORS.textSecondary,
+  fontSize: 13,
+  fontWeight: "500",
+  marginTop: 3,
+},
   summary: {
     paddingHorizontal: SPACING.lg,
     borderTopWidth: StyleSheet.hairlineWidth,

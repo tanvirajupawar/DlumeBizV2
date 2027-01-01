@@ -24,6 +24,12 @@ import * as Sharing from "expo-sharing";
 import CustomerPaymentModal from "../../components/CustomerPaymentModal";
 import { buildReceiptHtml } from "../../services/receiptPdf";
 import { getLineDiscount } from "../../utils/itemDiscount";
+import {
+  normalizeUOM,
+  isMeasurementUnit,
+  convertQuantity,
+  getMeasurementOptions,
+} from "../../utils/quantityUtils";
 import * as Clipboard from "expo-clipboard";
 
 import {
@@ -108,6 +114,52 @@ const getCalendarCells = (monthDate) => {
 
 const money = (n) => Number(n || 0).toFixed(2);
 
+const formatQty = (value) =>
+  Number((Number(value) || 0).toFixed(6)).toString();
+
+const formatItemQty = (item, showBU = true) => {
+  const qty = Number(item.qty) || 0;
+  const unit = normalizeUOM(item.unit);
+
+  if (item.isCalculatorItem) {
+    return formatQty(qty);
+  }
+
+  if (isMeasurementUnit(unit)) {
+    const smallerUnits = {
+      KG: "G",
+      L: "ML",
+      M: "CM",
+    };
+
+    const smallerUnit = smallerUnits[unit];
+
+    if (qty > 0 && qty < 1 && smallerUnit) {
+      return `${formatQty(
+        convertQuantity(qty, unit, smallerUnit)
+      )} ${smallerUnit}`;
+    }
+
+    return `${formatQty(qty)} ${unit}`;
+  }
+
+  return showBU
+    ? formatQty(qty)
+    : `${formatQty(qty)} ${unit}`;
+};
+
+const formatItemRate = (item, showBU = true) => {
+  const unit = normalizeUOM(item.unit);
+
+  if (item.isCalculatorItem) {
+    return `₹${moneyCompact(item.rate)}`;
+  }
+
+  return isMeasurementUnit(unit) || !showBU
+    ? `₹${moneyCompact(item.rate)} / ${unit}`
+    : `₹${moneyCompact(item.rate)}`;
+};
+
 const moneyCompact = (n) => {
   const value = Number(n || 0);
   return Number.isFinite(value)
@@ -168,14 +220,33 @@ const mapInvoice = (inv, returnsBySalesId) => {
  const items = (inv.items || []).map((d, idx) => {
     const prod = d.product_id || {};
     const rate = Number(d.price || d.rate || 0);
-const bags = Number(d.bags || 0);
-const units = Number(d.units_per_bag ?? d.units ?? 0);
+const unit = normalizeUOM(
+  String(d.unit ?? "").trim() || prod.unit
+);
 
-    let qty;
-    if (bags > 0 && units > 0) qty = bags * units;
-    else if (units > 0) qty = units;
-    else if (bags > 0) qty = bags;
-    else qty = Number(d.qty || 0);
+const isMeasuredProduct = isMeasurementUnit(unit);
+
+const bags = isMeasuredProduct
+  ? 0
+  : Number(d.bags || 0);
+
+const units = isMeasuredProduct
+  ? 0
+  : Number(d.units_per_bag ?? d.units ?? 0);
+
+let qty;
+
+if (isMeasuredProduct) {
+  qty = Number(d.qty || 0);
+} else if (bags > 0 && units > 0) {
+  qty = bags * units;
+} else if (units > 0) {
+  qty = units;
+} else if (bags > 0) {
+  qty = bags;
+} else {
+  qty = Number(d.qty || 0);
+}
 
     const amount =
       Number(d.amount || d.total) > 0 ? Number(d.amount || d.total) : qty * rate;
@@ -268,11 +339,13 @@ size: isCalculatorItem
         prod.desc ||
         "",
 
-      bags,
-      units,
-      qty,
-      rate,
-      amount,
+ 
+unit,
+bags,
+units,
+qty,
+rate,
+amount,
       discount_type: discountType,
       discount_value: discountValue,
       discount_amount: discountAmount,
@@ -292,6 +365,9 @@ const discount = Number(inv.discount_amount ?? inv.discount ?? 0);
   return {
     id: invId,
     invoiceNo: inv.invoice_no || "—",
+        branchId: String(inv.company_id?._id || inv.company_id || ""),
+    branchName: inv.branchName || "",
+    orderCompany: inv.orderCompany,
     customer_id:
       customer._id ||
       inv.customer_id?._id ||
@@ -410,14 +486,19 @@ const mapReturnRecord = (ret) => {
       (item.product_id && item.product_id._id) ||
       item.product_id ||
       "",
-    name: item.product_name || item.description || "Item",
-    qty: Number(item.qty || 0),
-    rate: Number(item.price || 0),
-    amount: Number(item.amount || 0),
+name: item.product_name || item.description || "Item",
+unit: normalizeUOM(item.unit),
+isCalculatorItem: !item.product_id,
+qty: Number(item.qty || 0),
+rate: Number(item.price || 0),
+amount: Number(item.amount || 0),
   }));
 
 return {
   id: `return-${ret._id}`,
+    branchId: String(ret.company_id?._id || ret.company_id || ""),
+  branchName: ret.branchName || "",
+  orderCompany: ret.orderCompany,
   type: "return",
 
   customer_id:
@@ -531,9 +612,20 @@ grandTotal: Number(order.grandTotal) || 0,
 
 amountReceived: order.paidAmount,
 
-  receipt_size: company?.receipt_size || "58mm",
-  isGSTUser: false,
-  isIntraState: true,
+receipt_size: company?.receipt_size || "58mm",
+
+show_size:
+  company?.showSize ??
+  company?.show_size ??
+  true,
+
+show_bags_units:
+  company?.showBagsUnits ??
+  company?.show_bags_units ??
+  true,
+
+isGSTUser: false,
+isIntraState: true,
 
   items: order.items.map((it) => ({
     // Keep calculator/normal distinction for Sunmi + Bluetooth
@@ -563,6 +655,7 @@ size: it.size || it.product_size || it.productSize || it.size_name || it.variant
 bags: Number(it.bags || it.bag_qty || 0),
 units_per_bag: Number(it.units_per_bag || it.unitsPerBag || it.units || 0),
 
+unit: normalizeUOM(it.unit),
 qty: it.qty,
 price: it.rate,
 rate: it.rate,
@@ -776,12 +869,41 @@ function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU =
   await Clipboard.setStringAsync(String(text));
   Alert.alert("Copied", String(text));
 };
-  const showBagsUnits = !isCalculatorOrder && showBU;
-
-  const totalQty = (items || []).reduce(
-    (total, item) => total + Number(item.qty || 0),
-    0
+  const showBagsUnits =
+  !isCalculatorOrder &&
+  showBU &&
+  (items || []).some(
+    (item) => !isMeasurementUnit(item.unit)
   );
+
+const totalQty = (items || []).reduce(
+  (total, item) => total + Number(item.qty || 0),
+  0
+);
+
+const distinctUnits = new Set(
+  (items || []).map((item) =>
+    normalizeUOM(item.unit)
+  )
+);
+
+const hasMeasurement = (items || []).some(
+  (item) => isMeasurementUnit(item.unit)
+);
+
+const totalQtyLabel = isCalculatorOrder
+  ? formatQty(totalQty)
+  : distinctUnits.size > 1
+    ? "—"
+    : hasMeasurement || !showBU
+      ? formatItemQty(
+          {
+            qty: totalQty,
+            unit: items?.[0]?.unit,
+          },
+          showBU
+        )
+      : formatQty(totalQty);
 
   const hasDiscount =
     showDiscount || (items || []).some((item) => item.discount_amount > 0);
@@ -913,22 +1035,48 @@ function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU =
       style={[styles.itCell, styles.itCenter]}
       numberOfLines={1}
     >
-      {item.bags > 0 && item.units > 0
-        ? `${item.bags} × ${item.units}`
-        : "—"}
+ {!isMeasurementUnit(item.unit) &&
+item.bags > 0 &&
+item.units > 0
+  ? `${item.bags} × ${item.units}`
+  : "—"}
     </Text>
   </View>
 )}
 
 <View style={styles.itColNum}>
-  <Text style={[styles.itCell, styles.itCenter, styles.itBold]}>
-    {item.qty}
+  <Text
+    style={[styles.itCell, styles.itCenter, styles.itBold]}
+    numberOfLines={1}
+    adjustsFontSizeToFit
+    minimumFontScale={0.65}
+  >
+    {formatItemQty(
+      {
+        ...item,
+        isCalculatorItem:
+          isCalculatorOrder || item.isCalculatorItem,
+      },
+      showBU
+    )}
   </Text>
 </View>
 
 <View style={styles.itColPrice}>
-  <Text style={[styles.itCell, styles.itRight]}>
-    ₹{moneyCompact(item.rate)}
+  <Text
+    style={[styles.itCell, styles.itRight]}
+    numberOfLines={1}
+    adjustsFontSizeToFit
+    minimumFontScale={0.65}
+  >
+    {formatItemRate(
+      {
+        ...item,
+        isCalculatorItem:
+          isCalculatorOrder || item.isCalculatorItem,
+      },
+      showBU
+    )}
   </Text>
 </View>
 
@@ -982,7 +1130,7 @@ function ItemTable({ items, isCalculatorOrder = false, showSize = true, showBU =
       styles.itTotalQtyValue,
     ]}
   >
-    {totalQty}
+{totalQtyLabel}
   </Text>
 
   <View style={styles.itColPrice} />
@@ -1016,8 +1164,21 @@ const REFUND_MAX_WIDTH = 720;
  *     can't be refunded a second time.
  */
 function RefundItemsModal({ visible, order, returns, onClose, onConfirm, submitting }) {
-  const [qtyMap, setQtyMap] = useState({});
-  const [reason, setReason] = useState("");
+const [qtyMap, setQtyMap] = useState({});
+const [reason, setReason] = useState("");
+
+const [measurementInputs, setMeasurementInputs] = useState({});
+const [selectedUnits, setSelectedUnits] = useState({});
+
+const roundQty = (value) =>
+  Number(Number(value).toFixed(6));
+
+const roundMoney = (value) =>
+  Number(Number(value).toFixed(2));
+
+const isMeasuredItem = (item) =>
+  !item.isCalculatorItem &&
+  isMeasurementUnit(normalizeUOM(item.unit));
   // Sum up qty already refunded per item, keyed by product_id (falling back
   // to product name if product_id isn't available on either side).
   const refundedQtyByKey = useMemo(() => {
@@ -1026,7 +1187,9 @@ function RefundItemsModal({ visible, order, returns, onClose, onConfirm, submitt
       (ret.details || []).forEach((d) => {
         const key = d.product_id || d.name;
         if (!key) return;
-        map[key] = (map[key] || 0) + (Number(d.qty) || 0);
+     map[key] = roundQty(
+  (map[key] || 0) + (Number(d.qty) || 0)
+);
       });
     });
     return map;
@@ -1037,19 +1200,32 @@ function RefundItemsModal({ visible, order, returns, onClose, onConfirm, submitt
     return order.items.map((it) => {
       const key = it.product_id || it.name;
       const alreadyRefunded = refundedQtyByKey[key] || 0;
-      const availableQty = Math.max(0, it.qty - alreadyRefunded);
+   const availableQty = Math.max(
+  0,
+  roundQty(Number(it.qty) - alreadyRefunded)
+);
       return { ...it, alreadyRefunded, availableQty };
     });
   }, [order, refundedQtyByKey]);
 
-  useEffect(() => {
-    if (visible && order) {
-      const initial = {};
-      order.items.forEach((it) => { initial[it.id] = 0; });
-      setQtyMap(initial);
-      setReason("");
-    }
-  }, [visible, order]);
+useEffect(() => {
+  if (visible && order) {
+    const initial = {};
+    const initialInputs = {};
+    const initialUnits = {};
+
+    order.items.forEach((it) => {
+      initial[it.id] = 0;
+      initialInputs[it.id] = "";
+      initialUnits[it.id] = normalizeUOM(it.unit);
+    });
+
+    setQtyMap(initial);
+    setMeasurementInputs(initialInputs);
+    setSelectedUnits(initialUnits);
+    setReason("");
+  }
+}, [visible, order]);
 
   if (!order) return null;
 
@@ -1061,39 +1237,136 @@ function RefundItemsModal({ visible, order, returns, onClose, onConfirm, submitt
     });
   };
 
-  // "Select All" reflects whether every refundable item currently has its
-  // full available qty selected. Checking it sets all items to max qty;
-  // unchecking resets all items to 0. Individual steppers remain fully
-  // usable afterward — this is just a fast-fill shortcut, not a lock.
+
+
+  const handleMeasurementChange = (item, value) => {
+  const cleaned = value.replace(/[^0-9.]/g, "");
+
+  if (!/^\d*\.?\d*$/.test(cleaned)) return;
+
+  const baseUnit = normalizeUOM(item.unit);
+  const selectedUnit = selectedUnits[item.id] || baseUnit;
+
+  const quantity = Number(cleaned);
+
+  if (
+    cleaned === "" ||
+    cleaned === "." ||
+    !Number.isFinite(quantity)
+  ) {
+    setMeasurementInputs((prev) => ({
+      ...prev,
+      [item.id]: cleaned,
+    }));
+
+    setQtyMap((prev) => ({
+      ...prev,
+      [item.id]: 0,
+    }));
+
+    return;
+  }
+
+  const baseQty = roundQty(
+    convertQuantity(quantity, selectedUnit, baseUnit)
+  );
+
+  if (baseQty > item.availableQty) {
+    const maxQty = convertQuantity(
+      item.availableQty,
+      baseUnit,
+      selectedUnit
+    );
+
+    setMeasurementInputs((prev) => ({
+      ...prev,
+      [item.id]: formatQty(maxQty),
+    }));
+
+    setQtyMap((prev) => ({
+      ...prev,
+      [item.id]: item.availableQty,
+    }));
+
+    return;
+  }
+
+  setMeasurementInputs((prev) => ({
+    ...prev,
+    [item.id]: cleaned,
+  }));
+
+  setQtyMap((prev) => ({
+    ...prev,
+    [item.id]: baseQty,
+  }));
+};
+
+const handleMeasurementUnitChange = (item, nextUnit) => {
+  const baseUnit = normalizeUOM(item.unit);
+  const baseQty = Number(qtyMap[item.id]) || 0;
+
+  const converted = convertQuantity(
+    baseQty,
+    baseUnit,
+    nextUnit
+  );
+
+  setSelectedUnits((prev) => ({
+    ...prev,
+    [item.id]: nextUnit,
+  }));
+
+  setMeasurementInputs((prev) => ({
+    ...prev,
+    [item.id]: baseQty > 0 ? formatQty(converted) : "",
+  }));
+};
+
+  
+
   const selectableItems = itemsWithAvailability.filter((it) => it.availableQty > 0);
   const allSelectedAtMax =
     selectableItems.length > 0 &&
     selectableItems.every((it) => (qtyMap[it.id] || 0) >= it.availableQty);
 
-  const toggleSelectAll = () => {
-    if (allSelectedAtMax) {
-      setQtyMap((prev) => {
-        const next = { ...prev };
-        selectableItems.forEach((it) => { next[it.id] = 0; });
-        return next;
-      });
-    } else {
-      setQtyMap((prev) => {
-        const next = { ...prev };
-        selectableItems.forEach((it) => { next[it.id] = it.availableQty; });
-        return next;
-      });
+const toggleSelectAll = () => {
+  const nextQtyMap = { ...qtyMap };
+  const nextInputs = { ...measurementInputs };
+
+  selectableItems.forEach((it) => {
+    const qty = allSelectedAtMax ? 0 : it.availableQty;
+
+    nextQtyMap[it.id] = qty;
+
+    if (isMeasuredItem(it)) {
+      const baseUnit = normalizeUOM(it.unit);
+      const selectedUnit =
+        selectedUnits[it.id] || baseUnit;
+
+      nextInputs[it.id] = qty > 0
+        ? formatQty(
+            convertQuantity(qty, baseUnit, selectedUnit)
+          )
+        : "";
     }
-  };
+  });
+
+  setQtyMap(nextQtyMap);
+  setMeasurementInputs(nextInputs);
+};
 
   const selectedItems = itemsWithAvailability
     .map((it) => ({ ...it, selectedQty: Math.min(qtyMap[it.id] || 0, it.availableQty) }))
     .filter((it) => it.selectedQty > 0);
 
-  const totalRefund = selectedItems.reduce(
-    (sum, it) => sum + it.selectedQty * it.rate,
+const totalRefund = roundMoney(
+  selectedItems.reduce(
+    (sum, it) =>
+      sum + roundMoney(it.selectedQty * it.rate),
     0
-  );
+  )
+);
 
   const handleConfirm = () => {
     if (selectedItems.length === 0) {
@@ -1111,13 +1384,14 @@ function RefundItemsModal({ visible, order, returns, onClose, onConfirm, submitt
           style: "destructive",
           onPress: () => {
             onConfirm({
-              details: selectedItems.map((it) => ({
-                product_id: it.product_id || undefined,
-                product_name: it.name,
-                qty: it.selectedQty,
-                price: it.rate,
-                amount: it.selectedQty * it.rate,
-              })),
+           details: selectedItems.map((it) => ({
+  product_id: it.product_id || undefined,
+  product_name: it.name,
+  qty: roundQty(it.selectedQty),
+  unit: normalizeUOM(it.unit),
+  price: it.rate,
+  amount: roundMoney(it.selectedQty * it.rate),
+})),
               total_amount: totalRefund,
               reason,
             });
@@ -1177,6 +1451,14 @@ function RefundItemsModal({ visible, order, returns, onClose, onConfirm, submitt
               const selectedQty = Math.min(qtyMap[item.id] || 0, item.availableQty);
               const isFullyRefunded = item.availableQty <= 0;
               const atMax = selectedQty >= item.availableQty;
+              const isMeasured = isMeasuredItem(item);
+const baseUnit = normalizeUOM(item.unit);
+
+const selectedUnit =
+  selectedUnits[item.id] || baseUnit;
+
+const measurementOptions =
+  getMeasurementOptions(baseUnit);
 
               return (
                 <View
@@ -1185,11 +1467,34 @@ function RefundItemsModal({ visible, order, returns, onClose, onConfirm, submitt
                 >
                   <View style={{ flex: 1 }}>
                     <Text style={styles.refundItemName} numberOfLines={1}>{item.name}</Text>
-                    <Text style={styles.refundItemMeta}>
-                      Qty bought: {item.qty}
-                      {item.alreadyRefunded > 0 ? ` · Refunded: ${item.alreadyRefunded}` : ""}
-                      {" · "}{"\u20B9"}{money(item.rate)} each
-                    </Text>
+                <Text style={styles.refundItemMeta}>
+  Qty bought: {isMeasured
+    ? formatItemQty(item)
+    : formatQty(item.qty)}
+
+  {item.alreadyRefunded > 0
+    ? ` · Refunded: ${
+        isMeasured
+          ? formatItemQty({
+              ...item,
+              qty: item.alreadyRefunded,
+            })
+          : formatQty(item.alreadyRefunded)
+      }`
+    : ""}
+
+  {" · "}{"\u20B9"}{money(item.rate)}
+  {isMeasured ? ` / ${baseUnit}` : " each"}
+</Text>
+
+{isMeasured && !isFullyRefunded && (
+  <Text style={styles.refundItemMeta}>
+    Available: {formatItemQty({
+      ...item,
+      qty: item.availableQty,
+    })}
+  </Text>
+)}
                     {isFullyRefunded && (
                       <View style={styles.refundFullyBadge}>
                         <Text style={styles.refundFullyBadgeText}>Fully refunded</Text>
@@ -1200,7 +1505,53 @@ function RefundItemsModal({ visible, order, returns, onClose, onConfirm, submitt
                   {/* Qty stepper — styled to match the Manage Cart Item
                       modal's Quantity control: bordered square buttons on
                       either side of a bordered number box. */}
-                  <View style={styles.refundStepper}>
+          {isMeasured ? (
+  <View style={styles.refundMeasurementControl}>
+    <TextInput
+      style={styles.refundMeasurementInput}
+      value={measurementInputs[item.id] ?? ""}
+      onChangeText={(value) =>
+        handleMeasurementChange(item, value)
+      }
+      keyboardType="decimal-pad"
+      placeholder="0"
+      placeholderTextColor={colors.textMuted}
+      editable={!isFullyRefunded && !submitting}
+      selectTextOnFocus
+    />
+
+    <View style={styles.refundMeasurementUnits}>
+      {measurementOptions.map((unit) => {
+        const active = selectedUnit === unit;
+
+        return (
+          <TouchableOpacity
+            key={unit}
+            disabled={isFullyRefunded || submitting}
+            onPress={() =>
+              handleMeasurementUnitChange(item, unit)
+            }
+            style={[
+              styles.refundMeasurementUnit,
+              active && styles.refundMeasurementUnitActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.refundMeasurementUnitText,
+                active &&
+                  styles.refundMeasurementUnitTextActive,
+              ]}
+            >
+              {unit}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  </View>
+) : (
+  <View style={styles.refundStepper}>
                     <TouchableOpacity
                       style={[
                         styles.refundStepBtn,
@@ -1239,8 +1590,9 @@ function RefundItemsModal({ visible, order, returns, onClose, onConfirm, submitt
                       >
                         +
                       </Text>
-                    </TouchableOpacity>
+                                  </TouchableOpacity>
                   </View>
+                )}
 
                   <Text style={styles.refundItemAmount}>
                     {"\u20B9"}{money(selectedQty * item.rate)}
@@ -1310,7 +1662,18 @@ useEffect(() => {
   const [printing, setPrinting] = useState(false);
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
-  const { company, user } = useAuth();
+  const { company: ownCompany, user } = useAuth();
+
+const company = order?.orderCompany || ownCompany;
+
+const isGroupAdmin = user?.role === "GROUP_ADMIN";
+
+const canEdit =
+  !isGroupAdmin &&
+  (
+    !order?.branchName ||
+    order.branchId === String(ownCompany?._id || ownCompany?.id)
+  );
 
   if (!order) {
     return (
@@ -1631,6 +1994,10 @@ const handleDelete = () => {
 )}
 
 
+{!!order.branchName && (
+  <Text style={styles.detailCompany}>{order.branchName}</Text>
+)}
+
 {order.transportationDetails ? (
   <View style={styles.transportationCard}>
     <View style={styles.transportationIconWrap}>
@@ -1668,9 +2035,20 @@ const handleDelete = () => {
 <ItemTable
   items={order.items}
   isCalculatorOrder={isCalculatorOrder}
-  showSize={company?.show_size !== false}
-  showBU={company?.show_bags_units !== false}
-  showDiscount={!isReturnOrder && company?.allow_item_wise_discount === true}
+  showSize={
+    company?.showSize ??
+    company?.show_size ??
+    true
+  }
+  showBU={
+    company?.showBagsUnits ??
+    company?.show_bags_units ??
+    true
+  }
+  showDiscount={
+    !isReturnOrder &&
+    company?.allow_item_wise_discount === true
+  }
 />
             </View>
 
@@ -1815,7 +2193,12 @@ const handleDelete = () => {
                   {ret.details.map((d) => (
                     <View key={d.id} style={styles.refundHistoryLine}>
                       <Text style={styles.refundHistoryLineName} numberOfLines={1}>
-                        {d.name} × {d.qty}
+                    {d.name} × {formatItemQty(
+  d,
+  company?.showBagsUnits ??
+  company?.show_bags_units ??
+  true
+)}
                       </Text>
                       <Text style={styles.refundHistoryLineAmount}>
                         {"\u20B9"}{money(d.amount)}
@@ -1832,10 +2215,13 @@ const handleDelete = () => {
     
   {/* Footer */}
 <View style={styles.footerRow}>
+      {canEdit && (
   <TouchableOpacity
     style={styles.footerMoreBtn}
+
     onPress={() => setMoreMenuVisible(true)}
   >
+
     <MaterialCommunityIcons
       name="dots-horizontal"
       size={22}
@@ -1843,8 +2229,9 @@ const handleDelete = () => {
     />
     <Text style={styles.footerMoreText}>More</Text>
   </TouchableOpacity>
+    )}
 
-   {!isReturnOrder && (
+  {canEdit && !isReturnOrder && (
     <TouchableOpacity
       style={[
         styles.footerTextBtn,
@@ -1882,7 +2269,7 @@ const handleDelete = () => {
 </View>
 
 <MoreMenuModal
-  visible={moreMenuVisible}
+  visible={canEdit && moreMenuVisible}
   onClose={() => setMoreMenuVisible(false)}
   onRefund={handleOpenRefundModal}
   onDelete={handleDelete}
@@ -1994,11 +2381,8 @@ await Promise.all([
 
 // ─── OrdersScreen ──────────────────────────────────────────────────────────
 
-
-const CACHE_KEYS = {
-  orders: "orders:list:v1",
-  payments: "payments:list:v1",
-};
+const OWN_CACHE_KEYS = { orders: "orders:list:v1", payments: "payments:list:v1" };
+const GROUP_CACHE_KEYS = { orders: "group-orders:list:v1", payments: "group-payments:list:v1" };
 
 
 const PAGE_SIZE = 40;
@@ -2008,8 +2392,10 @@ export default function OrdersScreen({
   onMenuPress = () => {},
   onAccount,
   onEditInvoice,
+  source, topBar, recordFilter,
 }) {  // ── Order list date filter (null = show all dates) ─────────────────
   // Completely independent from the Daily Sales Summary date below.
+    const CACHE_KEYS = source ? GROUP_CACHE_KEYS : OWN_CACHE_KEYS;
 const [listDate, setListDate] = useState(null);
   const { company } = useAuth(); // add this
 
@@ -2092,10 +2478,12 @@ const [listDate, setListDate] = useState(null);
         ? { Authorization: `Bearer ${token}` }
         : {};
 
-      const [salesRes, returnsRes] = await Promise.all([
-        API.get("/sales", { headers }),
-        API.get("/customer-returns", { headers }),
-      ]);
+ const [salesRes, returnsRes] = source
+  ? await source()
+  : await Promise.all([
+      API.get("/sales", { headers }),
+      API.get("/customer-returns", { headers }),
+    ]);
 
       const salesData = Array.isArray(salesRes.data?.data)
         ? salesRes.data.data
@@ -2313,8 +2701,10 @@ return [...orderRecords, ...returnRecords].sort(
     return combinedRecords.filter((record) => {
       if (selectedDateKey && dateKey(record.date) !== selectedDateKey) {
         return false;
+        
       }
 
+      if (recordFilter && !recordFilter(record)) return false;
       if (!words.length) return true;
 
       const lines = record.type === "return" ? record.details : record.items;
@@ -2341,11 +2731,11 @@ return [...orderRecords, ...returnRecords].sort(
 
       return words.every((word) => text.includes(word));
     });
-  }, [combinedRecords, orders, search, listDate]);
+}, [combinedRecords, orders, search, listDate, recordFilter]);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [search, listDate]);
+}, [search, listDate, recordFilter]);
 
   useEffect(() => {
     if (
@@ -2440,6 +2830,7 @@ const activeOrder = useMemo(() => {
         order={item}
         isActive={item.id === activeOrderId}
         onPress={() => handleSelectOrder(item.id)}
+                numberLabel={item.branchName ? `${item.branchName} · Invoice No` : "Invoice No"}
       />
     ),
     [activeOrderId, handleSelectOrder]
@@ -2459,14 +2850,25 @@ const activeOrder = useMemo(() => {
 
     orders.forEach((order) => {
       if (dateKey(order.date) !== key) return;
+      if (recordFilter && !recordFilter(order)) return;
 
       (order.items || []).forEach((it) => {
         const qty = Number(it.qty || 0);
         const rate = Number(it.rate || 0);
         const amount = Number(it.amount) || qty * rate;
 
-        rows.push({
-          id: `${order.id}-${it.id}`,
+    rows.push({
+  id: `${order.branchId || "own"}-${order.id}-${it.id}`,
+
+  branchId: order.branchId,
+  branchName: order.branchName,
+
+  showBagsUnits:
+    order.orderCompany?.showBagsUnits ??
+    order.orderCompany?.show_bags_units ??
+    company?.showBagsUnits ??
+    company?.show_bags_units ??
+    true,
 
           // IMPORTANT:
           // Send this to Sunmi so it knows whether this is
@@ -2483,15 +2885,16 @@ const activeOrder = useMemo(() => {
             it.product ||
             "",
 
-          qty,
-          rate,
-          amount,
+        unit: normalizeUOM(it.unit),
+qty,
+rate,
+amount,
         });
       });
     });
 
-    return rows;
-  }, [orders, summaryDate]);
+return rows;
+}, [orders, summaryDate, recordFilter, company]);
 
   const dailySummaryTotals = useMemo(
     () =>
@@ -2505,6 +2908,68 @@ const activeOrder = useMemo(() => {
       ),
     [dailySummaryItems]
   );
+
+
+  const dailySummaryShowBU =
+  company?.showBagsUnits ??
+  company?.show_bags_units ??
+  true;
+
+const dailySummaryQuantity = useMemo(() => {
+  const grouped = {};
+
+  dailySummaryItems.forEach((item) => {
+    let unit = item.isCalculatorItem
+      ? "QTY"
+      : normalizeUOM(item.unit);
+
+    let qty = Number(item.qty) || 0;
+
+    if (unit === "G") {
+      qty = convertQuantity(qty, "G", "KG");
+      unit = "KG";
+    } else if (unit === "ML") {
+      qty = convertQuantity(qty, "ML", "L");
+      unit = "L";
+    } else if (unit === "CM") {
+      qty = convertQuantity(qty, "CM", "M");
+      unit = "M";
+    }
+
+    grouped[unit] = (grouped[unit] || 0) + qty;
+  });
+
+  const entries = Object.entries(grouped);
+
+const showGrouped =
+  entries.length > 1 ||
+  dailySummaryItems.some(
+    (item) =>
+      !item.isCalculatorItem &&
+      (
+        isMeasurementUnit(normalizeUOM(item.unit)) ||
+        !item.showBagsUnits
+      )
+  );
+
+  return {
+    label: showGrouped ? "TOTAL QUANTITY" : "TOTAL ITEMS",
+
+    value: showGrouped
+      ? entries
+          .map(([unit, qty]) =>
+            unit === "QTY"
+              ? formatQty(qty)
+              : formatItemQty({ qty, unit }, false)
+          )
+          .join(" · ")
+      : formatQty(dailySummaryTotals.totalItems),
+  };
+}, [
+  dailySummaryItems,
+  dailySummaryShowBU,
+  dailySummaryTotals.totalItems,
+]);
 
   const handlePrintDailySummary = () => {
     if (dailySummaryItems.length === 0) {
@@ -2535,13 +3000,17 @@ const activeOrder = useMemo(() => {
               console.log("ITEMS:", dailySummaryItems);
               console.log("TOTALS:", dailySummaryTotals);
 
-              const result = await printDailySalesSummary({
-                date: dateKey(summaryDate),
-                items: dailySummaryItems,
-                totalItems: dailySummaryTotals.totalItems,
-                totalSales: dailySummaryTotals.totalSales,
-                receipt_size: company?.receipt_size || "58mm",
-              });
+            const result = await printDailySalesSummary({
+  date: dateKey(summaryDate),
+  items: dailySummaryItems,
+  totalItems: dailySummaryTotals.totalItems,
+  totalSales: dailySummaryTotals.totalSales,
+  receipt_size: company?.receipt_size || "58mm",
+  show_bags_units:
+    company?.showBagsUnits ??
+    company?.show_bags_units ??
+    true,
+});
 
               console.log("DAILY SUMMARY PRINT RESULT:", result);
 
@@ -2615,6 +3084,8 @@ const activeOrder = useMemo(() => {
           </TouchableOpacity>
         }
       />
+
+       {topBar}
 
       <View style={styles.body}>
         {/* Left pane */}
@@ -2867,9 +3338,11 @@ const activeOrder = useMemo(() => {
                         {it.name}
                       </Text>
                       <View style={styles.dailySummaryItemBottomLine}>
-                        <Text style={styles.dailySummaryItemQtyRate}>
-                          {it.qty} × {"\u20B9"}{money(it.rate)}
-                        </Text>
+                   <Text style={styles.dailySummaryItemQtyRate}>
+  {formatItemQty(it, it.showBagsUnits)}
+  {" × "}
+  {formatItemRate(it, it.showBagsUnits)}
+</Text>
                         <Text style={styles.dailySummaryItemAmount}>
                           {"\u20B9"}{money(it.amount)}
                         </Text>
@@ -2879,12 +3352,24 @@ const activeOrder = useMemo(() => {
                 </ScrollView>
 
                 <View style={styles.dailySummaryTotalsBox}>
-                  <View style={styles.dailySummaryTotalsRow}>
-                    <Text style={styles.dailySummaryTotalsLabel}>TOTAL ITEMS</Text>
-                    <Text style={styles.dailySummaryTotalsValue}>
-                      {dailySummaryTotals.totalItems}
-                    </Text>
-                  </View>
+               <View style={styles.dailySummaryTotalsRow}>
+  <Text style={styles.dailySummaryTotalsLabel}>
+    {dailySummaryQuantity.label}
+  </Text>
+
+  <Text
+    style={[
+      styles.dailySummaryTotalsValue,
+      {
+        flex: 1,
+        textAlign: "right",
+        marginLeft: 12,
+      },
+    ]}
+  >
+    {dailySummaryQuantity.value}
+  </Text>
+</View>
                   <View style={styles.dailySummaryTotalsRow}>
                     <Text style={styles.dailySummaryTotalsLabel}>TOTAL SALES</Text>
                     <Text style={styles.dailySummaryTotalsValue}>
@@ -3919,11 +4404,58 @@ listRowCompany: {
   fontWeight: "600",
   marginTop: 3,
 },
+refundMeasurementControl: {
+  width: 160,
+  gap: 6,
+},
+
+refundMeasurementInput: {
+  height: 44,
+  borderWidth: 1,
+  borderColor: colors.primary,
+  borderRadius: radii.md,
+  paddingHorizontal: 10,
+  fontSize: 19,
+  fontWeight: "700",
+  color: colors.textPrimary,
+  textAlign: "center",
+},
+
+refundMeasurementUnits: {
+  flexDirection: "row",
+  gap: 5,
+},
+
+refundMeasurementUnit: {
+  flex: 1,
+  paddingVertical: 7,
+  borderWidth: 1,
+  borderColor: colors.divider,
+  borderRadius: radii.sm,
+  alignItems: "center",
+  justifyContent: "center",
+},
+
+refundMeasurementUnitActive: {
+  backgroundColor: colors.primary,
+  borderColor: colors.primary,
+},
+
+refundMeasurementUnitText: {
+  fontSize: 14,
+  fontWeight: "600",
+  color: colors.textPrimary,
+},
+
+refundMeasurementUnitTextActive: {
+  color: colors.white,
+},
 
 });
 
 
 export {
-  OrderListRow, ItemTable, MoreMenuModal, styles,
+  OrderListRow, ItemTable, MoreMenuModal, styles, buildReceiptFromOrder,
+  mapInvoice, mapReturnRecord,
   getCalendarCells, dateKey, formatDate, formatDateLong, money,
 };

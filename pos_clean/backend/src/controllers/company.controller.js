@@ -1,16 +1,53 @@
 import Company from "../models/company.model.js";
 
+// =========================
+// BUSINESS CLASSIFICATION
+// =========================
+
+const POS_MODES = ["PRODUCT", "CALCULATOR"];
+
+const BUSINESS_TYPES = [
+  "RETAIL",
+  "GENERAL_STORE",
+  "MOBILE",
+  "FOOTWEAR",
+];
+
+const validateBusinessClassification = (
+  posMode,
+  businessType
+) => {
+  if (!POS_MODES.includes(posMode)) {
+    return "Invalid POS mode";
+  }
+
+  if (posMode === "PRODUCT") {
+    if (!BUSINESS_TYPES.includes(businessType)) {
+      return "Product POS requires a valid business type";
+    }
+  }
+
+  if (posMode === "CALCULATOR") {
+    if (businessType !== null && businessType !== undefined) {
+      return "Calculator POS does not support a business type";
+    }
+  }
+
+  return null;
+};
+
 export const createCompany = async (req, res) => {
   try {
-const {
-  name,
-  email,
-  mobile,
-  pos_mode,
-  payment_mode,
-  plan_duration_months,
-  enable_purchase,
-} = req.body;
+    const {
+      name,
+      email,
+      mobile,
+      pos_mode,
+      business_type,
+      payment_mode,
+      plan_duration_months,
+      enable_purchase,
+    } = req.body;
 
     // =========================
     // REQUIRED FIELDS
@@ -20,6 +57,26 @@ const {
       return res.status(400).json({
         success: false,
         message: "Name, email and mobile are required",
+      });
+    }
+
+    // =========================
+    // BUSINESS CLASSIFICATION
+    // =========================
+
+    const finalPosMode = pos_mode ?? "PRODUCT";
+    const finalBusinessType = business_type ?? null;
+
+    const classificationError =
+      validateBusinessClassification(
+        finalPosMode,
+        finalBusinessType
+      );
+
+    if (classificationError) {
+      return res.status(400).json({
+        success: false,
+        message: classificationError,
       });
     }
 
@@ -34,7 +91,8 @@ const {
     if (!allowedDurations.includes(duration)) {
       return res.status(400).json({
         success: false,
-        message: "Subscription duration must be 1, 3, 6 or 12 months",
+        message:
+          "Subscription duration must be 1, 3, 6 or 12 months",
       });
     }
 
@@ -72,9 +130,11 @@ const {
       email: email.toLowerCase().trim(),
       mobile: mobile.trim(),
 
-      pos_mode: pos_mode || "PRODUCT",
+      pos_mode: finalPosMode,
+      business_type: finalBusinessType,
+
       payment_mode: payment_mode || "NON_CREDIT",
-            enable_purchase: enable_purchase === true,
+      enable_purchase: enable_purchase === true,
 
       plan_duration_months: duration,
       subscription_status: "ACTIVE",
@@ -88,6 +148,13 @@ const {
     });
   } catch (error) {
     console.error("Create company error:", error);
+
+    if (error.name === "ValidationError") {
+      return res.status(400).json({
+        success: false,
+        message: error.message,
+      });
+    }
 
     return res.status(500).json({
       success: false,
@@ -149,9 +216,10 @@ logo,
       logo_name,
       letter_name,
       letter_head,
-      pos_mode,
-      payment_mode,
-      receipt_size,
+pos_mode,
+business_type,
+payment_mode,
+receipt_size,
       barcode_label_size,
       show_size,
       show_bags_units,
@@ -167,6 +235,27 @@ logo,
       });
     }
 
+
+
+    // =========================
+// PROTECT BUSINESS CLASSIFICATION
+// =========================
+
+const isPosModeChanging =
+  pos_mode !== undefined &&
+  pos_mode !== company.pos_mode;
+
+const isBusinessTypeChanging =
+  business_type !== undefined &&
+  business_type !== company.business_type;
+
+if (isPosModeChanging || isBusinessTypeChanging) {
+  return res.status(403).json({
+    success: false,
+    message:
+      "POS mode and business type cannot be changed from company profile",
+  });
+}
     // =========================
     // UPDATE BASIC INFORMATION
     // =========================
@@ -242,15 +331,16 @@ if (upi !== undefined) {
     if (letter_name !== undefined) company.letter_name = letter_name;
     if (letter_head !== undefined) company.letter_head = letter_head;
 
-    // =========================
-    // POS CONFIGURATION
-    // =========================
+ // =========================
+// POS CONFIGURATION
+// =========================
 
-    if (pos_mode !== undefined) company.pos_mode = pos_mode;
+// POS mode and business type are protected.
+// Existing classification remains unchanged.
 
-    if (payment_mode !== undefined) {
-      company.payment_mode = payment_mode;
-    }
+if (payment_mode !== undefined) {
+  company.payment_mode = payment_mode;
+}
 
     // =========================
     // PRINTER SETTINGS
@@ -287,13 +377,20 @@ if (upi !== undefined) {
       message: "Company updated successfully",
       data: company,
     });
-  } catch (error) {
-    console.error("Update company error:", error);
+ } catch (error) {
+  console.error("Update company error:", error);
 
-    return res.status(500).json({
+  if (error.name === "ValidationError") {
+    return res.status(400).json({
       success: false,
-      message: "Failed to update company",
-      error: error.message,
+      message: error.message,
     });
   }
+
+  return res.status(500).json({
+    success: false,
+    message: "Failed to update company",
+    error: error.message,
+  });
+}
 };

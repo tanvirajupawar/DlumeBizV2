@@ -3,6 +3,7 @@ import React, { useState, useCallback, useRef, useEffect } from "react";
 import {
   View,
   Text,
+    Modal,
   TextInput,
   Pressable,
   ScrollView,
@@ -26,6 +27,11 @@ import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { COLORS, SPACING, RADIUS } from "../../components/Colors";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  UOM_OPTIONS,
+  normalizeUOM,
+  isMeasurementUnit,
+} from "../../utils/quantityUtils";
 
 const MAX_CONTENT_WIDTH = 720;
 
@@ -39,7 +45,7 @@ const emptyForm = {
   purchase_price: "",
   mrp: "",
   opening_stock: "",   // only used when creating
-  unit: "",
+  unit: "PCS",
   barcode_qty: "",
   is_active: true,
 };
@@ -57,7 +63,7 @@ const buildInitialForm = (product) => {
       product.purchase_price != null ? String(product.purchase_price) : "",
     mrp: product.mrp != null ? String(product.mrp) : "",
     opening_stock: "", // not edited after creation
-    unit: product.unit ?? "",
+    unit: normalizeUOM(product.unit),
     barcode_qty:
       product.barcode_qty != null ? String(product.barcode_qty) : "",
     is_active: product.is_active ?? true,
@@ -135,6 +141,15 @@ const ProductFormScreen = ({
   const isEditing = !!product;
 
   const [form, setForm] = useState(() => buildInitialForm(product));
+  const [uomModalVisible, setUomModalVisible] = useState(false);
+
+const selectedUOM = normalizeUOM(form.unit);
+
+const isMeasuredProduct = isMeasurementUnit(selectedUOM);
+
+const selectedUOMLabel =
+  UOM_OPTIONS.find((item) => item.value === selectedUOM)?.label ||
+  selectedUOM;
   const [errors, setErrors] = useState({});
   const [categoryId, setCategoryId] = useState(
     product
@@ -152,18 +167,40 @@ const newTotalStock = currentStock + pendingAdjustment;
 
 const applyAdjustment = (direction) => {
   const qty = Number(adjustQty);
-  if (!adjustQty || isNaN(qty) || qty <= 0 || !Number.isInteger(qty)) {
-    setErrors((prev) => ({ ...prev, adjust: "Enter a whole number greater than 0." }));
+
+  if (
+    !adjustQty.trim() ||
+    !Number.isFinite(qty) ||
+    qty <= 0 ||
+    (!isMeasuredProduct && !Number.isInteger(qty))
+  ) {
+    setErrors((prev) => ({
+      ...prev,
+      adjust: isMeasuredProduct
+        ? "Enter a valid quantity greater than 0."
+        : "Enter a whole number greater than 0.",
+    }));
     return;
   }
+
   const delta = direction * qty;
+
   if (currentStock + pendingAdjustment + delta < 0) {
-    setErrors((prev) => ({ ...prev, adjust: "Stock can't go below 0." }));
+    setErrors((prev) => ({
+      ...prev,
+      adjust: "Stock can't go below 0.",
+    }));
     return;
   }
+
   setPendingAdjustment((prev) => prev + delta);
+
   setAdjustQty("");
-  setErrors((prev) => ({ ...prev, adjust: null }));
+
+  setErrors((prev) => ({
+    ...prev,
+    adjust: null,
+  }));
 };
 
   const updateField = useCallback((field, value) => {
@@ -296,8 +333,17 @@ const response = await fetch(
 ) {
   nextErrors.mrp = "Enter a valid MRP greater than 0.";
 }
- if (!isEditing && form.opening_stock && isNaN(Number(form.opening_stock))) {
-  nextErrors.opening_stock = "Must be a number.";
+if (!isEditing && form.opening_stock.trim()) {
+  const opening = Number(form.opening_stock);
+
+  if (!Number.isFinite(opening) || opening < 0) {
+    nextErrors.opening_stock =
+      "Enter a valid stock quantity.";
+  }
+}
+
+if (!UOM_OPTIONS.some((item) => item.value === selectedUOM)) {
+  nextErrors.unit = "Select a valid unit of measurement.";
 }
     if (form.barcode_qty && isNaN(Number(form.barcode_qty))) {
       nextErrors.barcode_qty = "Must be a number.";
@@ -327,7 +373,7 @@ const payload = {
     : 0,
 mrp: Number(form.mrp),
 
-  unit: form.unit.trim(),
+ unit: selectedUOM,
   barcode_qty: form.barcode_qty
     ? Number(form.barcode_qty)
     : 0,
@@ -510,6 +556,48 @@ if (categoryId) {
                 </View>
               </View>
 
+
+{/* Unit of Measurement */}
+<View style={styles.field}>
+  <Text style={styles.label}>
+    Unit of Measurement
+    <Text style={styles.required}> *</Text>
+  </Text>
+
+  <Pressable
+    disabled={isEditing}
+    onPress={() => {
+      Keyboard.dismiss();
+      setUomModalVisible(true);
+    }}
+    style={[
+      styles.uomDropdown,
+      isEditing && styles.inputDisabledWrap,
+    ]}
+  >
+    <Text style={styles.uomDropdownText}>
+      {selectedUOMLabel}
+    </Text>
+
+    <Ionicons
+      name={isEditing ? "lock-closed-outline" : "chevron-down"}
+      size={22}
+      color={COLORS.textMuted}
+    />
+  </Pressable>
+
+  {isEditing && (
+    <Text style={styles.hintText}>
+      Unit of measurement cannot be changed after creation.
+    </Text>
+  )}
+
+  {!!errors.unit && (
+    <Text style={styles.errorText}>
+      {errors.unit}
+    </Text>
+  )}
+</View>
               
 
               {!posQuickAdd && (
@@ -544,16 +632,20 @@ if (categoryId) {
 {posQuickAdd ? (
   <View style={styles.section}>
     <View style={styles.centerCol}>
-      <FormField
-        label="MRP"
-          required
-        value={form.mrp}
-        onChangeText={(v) => updateField("mrp", v)}
-        placeholder="0.00"
-        keyboardType="decimal-pad"
-        onFocus={handleFieldFocus}
-        error={errors.mrp}
-      />
+<FormField
+  label={
+    isMeasuredProduct
+      ? `MRP / ${selectedUOM}`
+      : "MRP"
+  }
+  required
+  value={form.mrp}
+  onChangeText={(v) => updateField("mrp", v)}
+  placeholder="0.00"
+  keyboardType="decimal-pad"
+  onFocus={handleFieldFocus}
+  error={errors.mrp}
+/>
     </View>
   </View>
 ) : (
@@ -567,7 +659,11 @@ if (categoryId) {
         <View style={styles.row}>
           <View style={styles.thirdField}>
             <FormField
-              label="Purchase Price"
+           label={
+  isMeasuredProduct
+    ? `Purchase Price / ${selectedUOM}`
+    : "Purchase Price"
+}
               value={form.purchase_price}
               onChangeText={(v) => updateField("purchase_price", v)}
               placeholder="0.00"
@@ -579,7 +675,11 @@ if (categoryId) {
 
           <View style={styles.thirdField}>
             <FormField
-              label="MRP"
+           label={
+  isMeasuredProduct
+    ? `MRP / ${selectedUOM}`
+    : "MRP"
+}
                 required
               value={form.mrp}
               onChangeText={(v) => updateField("mrp", v)}
@@ -594,7 +694,11 @@ if (categoryId) {
 {isEditing ? (
   <View style={styles.thirdField}>
  <FormField
-  label="Total Stock"
+ label={
+  isMeasuredProduct
+    ? `Total Stock (${selectedUOM})`
+    : "Total Stock"
+}
   value={String(newTotalStock)}
   editable={false}
   hint="Auto-updated"
@@ -603,11 +707,17 @@ if (categoryId) {
 ) : (
   <View style={styles.thirdField}>
     <FormField
-      label="Opening Stock"
+    label={
+  isMeasuredProduct
+    ? `Opening Stock (${selectedUOM})`
+    : "Opening Stock"
+}
       value={form.opening_stock}
       onChangeText={(v) => updateField("opening_stock", v)}
       placeholder="0"
-      keyboardType="number-pad"
+    keyboardType={
+  isMeasuredProduct ? "decimal-pad" : "number-pad"
+}
       onFocus={handleFieldFocus}
       error={errors.opening_stock}
     />
@@ -629,10 +739,16 @@ if (categoryId) {
         setAdjustQty(v);
         if (errors.adjust) setErrors((prev) => ({ ...prev, adjust: null }));
       }}
-      placeholder="Enter quantity"
-      placeholderTextColor={COLORS.textMuted}
-      keyboardType="number-pad"
-      onFocus={handleFieldFocus}
+  placeholder={
+  isMeasuredProduct
+    ? `Enter quantity (${selectedUOM})`
+    : "Enter quantity"
+}
+placeholderTextColor={COLORS.textMuted}
+keyboardType={
+  isMeasuredProduct ? "decimal-pad" : "number-pad"
+}
+onFocus={handleFieldFocus}
     />
 
     <View style={styles.adjustBtnRow}>
@@ -709,9 +825,84 @@ if (categoryId) {
     </View>
   </>
 )}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+ </ScrollView>
+</KeyboardAvoidingView>
+
+{/* Unit of Measurement Modal */}
+<Modal
+  visible={uomModalVisible}
+  transparent
+  animationType="fade"
+  onRequestClose={() => setUomModalVisible(false)}
+>
+  <View style={styles.uomModalOverlay}>
+    <Pressable
+      style={StyleSheet.absoluteFillObject}
+      onPress={() => setUomModalVisible(false)}
+    />
+
+    <View style={styles.uomModalCard}>
+      <View style={styles.uomModalHeader}>
+        <Text style={styles.uomModalTitle}>
+          Unit of Measurement
+        </Text>
+
+        <Pressable
+          hitSlop={10}
+          onPress={() => setUomModalVisible(false)}
+        >
+          <Ionicons
+            name="close"
+            size={26}
+            color={COLORS.textPrimary}
+          />
+        </Pressable>
+      </View>
+
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {UOM_OPTIONS.map((item) => {
+          const selected = selectedUOM === item.value;
+
+          return (
+            <Pressable
+              key={item.value}
+              style={[
+                styles.uomOption,
+                selected && styles.uomOptionSelected,
+              ]}
+              onPress={() => {
+                updateField("unit", item.value);
+                setUomModalVisible(false);
+              }}
+            >
+              <Text
+                style={[
+                  styles.uomOptionText,
+                  selected && styles.uomOptionTextSelected,
+                ]}
+              >
+                {item.label}
+              </Text>
+
+              {selected && (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={24}
+                  color={COLORS.blue}
+                />
+              )}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  </View>
+</Modal>
+
+</SafeAreaView>
   );
 };
 
@@ -1012,6 +1203,79 @@ stockInput: {
     color: COLORS.blue,
     marginLeft: SPACING.md,
   },
+  // ── Unit of Measurement ──
+
+uomDropdown: {
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "space-between",
+  paddingVertical: SPACING.sm,
+  borderBottomWidth: 1.5,
+  borderBottomColor: COLORS.divider,
+  minHeight: 46,
+},
+
+uomDropdownText: {
+  flex: 1,
+  fontSize: 19,
+  color: COLORS.textPrimary,
+},
+
+uomModalOverlay: {
+  flex: 1,
+  backgroundColor: "rgba(0,0,0,0.45)",
+  justifyContent: "center",
+  alignItems: "center",
+  padding: SPACING.lg,
+},
+
+uomModalCard: {
+  width: "100%",
+  maxWidth: 480,
+  maxHeight: "85%",
+  backgroundColor: COLORS.card,
+  borderRadius: RADIUS.md,
+  overflow: "hidden",
+},
+
+uomModalHeader: {
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "space-between",
+  padding: SPACING.lg,
+  borderBottomWidth: 1,
+  borderBottomColor: COLORS.divider,
+},
+
+uomModalTitle: {
+  fontSize: 20,
+  fontWeight: "700",
+  color: COLORS.textPrimary,
+},
+
+uomOption: {
+  flexDirection: "row",
+  alignItems: "center",
+  justifyContent: "space-between",
+  paddingHorizontal: SPACING.lg,
+  paddingVertical: 16,
+  borderBottomWidth: 1,
+  borderBottomColor: COLORS.divider,
+},
+
+uomOptionSelected: {
+  backgroundColor: "#EFF6FF",
+},
+
+uomOptionText: {
+  fontSize: 18,
+  color: COLORS.textPrimary,
+},
+
+uomOptionTextSelected: {
+  color: COLORS.blue,
+  fontWeight: "600",
+},
 
 });
 

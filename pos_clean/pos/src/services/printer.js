@@ -569,7 +569,120 @@ const result = await BluetoothPrinter[method](summaryJson);
 };
 
 
+// ======================================================
+// DAILY PURCHASE SUMMARY
+// ======================================================
 
+export const printDailyPurchaseSummary = async (summary) => {
+  try {
+    console.log(
+      "========== PRINT DAILY PURCHASE SUMMARY =========="
+    );
+
+    const normalizedSummary = {
+      ...summary,
+
+      show_bags_units: summary?.show_bags_units !== false,
+
+      items: Array.isArray(summary?.items)
+        ? summary.items.map((item) => ({
+            ...item,
+
+            name: String(
+              item?.product_name ||
+              item?.item_name ||
+              item?.productName ||
+              item?.name ||
+              item?.product ||
+              "Item"
+            ).trim(),
+
+            unit:
+              String(item?.unit ?? "")
+                .trim()
+                .toUpperCase() || "PCS",
+
+            qty: Number(item?.qty || 0),
+            rate: Number(item?.rate || 0),
+            amount: Number(item?.amount || 0),
+          }))
+        : [],
+
+      date: summary?.date || "",
+      totalItems: Number(summary?.totalItems || 0),
+      totalSales: Number(summary?.totalSales || 0),
+    };
+
+    const useSunmi = await checkIsSunmiDevice();
+
+    // ==================================================
+    // SUNMI
+    // ==================================================
+
+    if (useSunmi) {
+      await ensureSunmiConnected();
+
+      if (
+        typeof SunmiPrinter.printDailyPurchaseSummary !==
+        "function"
+      ) {
+        throw new Error(
+          "Sunmi purchase summary printing is not available"
+        );
+      }
+
+      const result =
+        await SunmiPrinter.printDailyPurchaseSummary(
+          normalizedSummary
+        );
+
+      return {
+        success: true,
+        printer: "sunmi",
+        result,
+      };
+    }
+
+    // ==================================================
+    // BLUETOOTH
+    // ==================================================
+
+    const is80mm = summary?.receipt_size === "80mm";
+
+    const method = is80mm
+      ? "printDailyPurchaseSummary80"
+      : "printDailyPurchaseSummary";
+
+    if (typeof BluetoothPrinter?.[method] !== "function") {
+      throw new Error(
+        "Bluetooth purchase summary printing is not available yet"
+      );
+    }
+
+    await ensureBluetoothConnected();
+
+    const result = await BluetoothPrinter[method](
+      JSON.stringify(normalizedSummary)
+    );
+
+    return {
+      success: true,
+      printer: "bluetooth",
+      result,
+    };
+
+  } catch (error) {
+    console.log(
+      "DAILY PURCHASE SUMMARY PRINT ERROR:",
+      error?.message || error
+    );
+
+    return {
+      success: false,
+      error,
+    };
+  }
+};
 
 
 // ======================================================

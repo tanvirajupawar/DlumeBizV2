@@ -28,16 +28,22 @@ export const login = async (req, res) => {
     // FIND USER
     // =========================
 
-    const user = await User.findOne({
-      $or: [
-        {
-          email: loginValue.toLowerCase(),
-        },
-        {
-          phoneNumber: loginValue,
-        },
-      ],
-    });
+let user = await User.findOne({
+  role: "GROUP_ADMIN",
+  $or: [
+    { email: loginValue.toLowerCase() },
+    { phoneNumber: loginValue },
+  ],
+});
+
+if (!user) {
+  user = await User.findOne({
+    $or: [
+      { email: loginValue.toLowerCase() },
+      { phoneNumber: loginValue },
+    ],
+  });
+}
 
     if (!user) {
       return res.status(401).json({
@@ -96,20 +102,24 @@ export const login = async (req, res) => {
     // REMOVE PASSWORD
     // =========================
 
-const company = await Company.findById(user.company_id);
+let company = null;
 
-if (!company) {
-  return res.status(404).json({
-    success: false,
-    message: "Company not found",
-  });
+if (user.role !== "GROUP_ADMIN") {
+  company = await Company.findById(user.company_id);
+
+  if (!company) {
+    return res.status(404).json({
+      success: false,
+      message: "Company not found",
+    });
+  }
 }
 
 const userResponse = user.toObject();
 
 delete userResponse.password;
 
-userResponse.company = company.toObject();
+userResponse.company = company ? company.toObject() : null;
 
     // =========================
     // RESPONSE
@@ -161,10 +171,7 @@ export const refreshAccessToken = async (req, res) => {
     // FIND USER
     // =========================
 
-    const user = await User.findOne({
-  _id: decoded.user_id,
-  company_id: decoded.company_id,
-});
+const user = await User.findById(decoded.user_id);
 
     if (!user) {
       return res.status(401).json({

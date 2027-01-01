@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 
 const stockManagementSchema = new mongoose.Schema(
@@ -45,8 +44,12 @@ stockManagementSchema.index(
 
 // Automatically calculate total stock before saving.
 stockManagementSchema.pre("save", function () {
-  this.total_stock =
-    Number(this.in || 0) - Number(this.out || 0);
+  this.total_stock = Number(
+    (
+      Number(this.in || 0) -
+      Number(this.out || 0)
+    ).toFixed(6)
+  );
 });
 
 const StockManagement = mongoose.model(

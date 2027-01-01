@@ -10,6 +10,26 @@ import CustomerReturnCounter from "../models/customer_return_counter.model.js";
 import CustomerReturnAllocation from "../models/customer_return_allocation.model.js";
 import Product from "../models/product.model.js";
 import StockManagement from "../models/stock_management.model.js";
+const MEASUREMENT_UNITS = new Set([
+  "KG",
+  "G",
+  "L",
+  "ML",
+  "M",
+  "CM",
+]);
+
+const normalizeUOM = (unit) =>
+  String(unit ?? "").trim().toUpperCase() || "PCS";
+
+const isMeasurementUnit = (unit) =>
+  MEASUREMENT_UNITS.has(normalizeUOM(unit));
+
+const roundQty = (value) =>
+  Number(Number(value).toFixed(6));
+
+const roundMoney = (value) =>
+  Number(Number(value).toFixed(2));
 
 export const createCustomerReturn = async (req, res) => {
   const session = await mongoose.startSession();
@@ -90,59 +110,124 @@ if (customerVersionUpdate.modifiedCount !== 1) {
 }
 
     const preparedItems = [];
-    let totalAmount = 0;
+let totalAmount = 0;
 
-    for (const item of items) {
-const qty = Number(item.qty);
-const price = Number(item.price ?? item.rate);
+const rejectItem = async (status, message) => {
+  await session.abortTransaction();
+  transactionStarted = false;
 
-      if (!Number.isFinite(qty) || qty <= 0) {
-        await session.abortTransaction();
-        transactionStarted = false;
+  return res.status(status).json({
+    success: false,
+    message,
+  });
+};
 
-        return res.status(400).json({
-          success: false,
-          message: "Return quantity must be greater than zero",
-        });
-      }
+for (const item of items) {
+  const qty = Number(item.qty);
+  const price = Number(item.price ?? item.rate);
 
-      if (!Number.isFinite(price) || price < 0) {
-        await session.abortTransaction();
-        transactionStarted = false;
+  // Validate quantity
+  if (!Number.isFinite(qty) || qty <= 0) {
+    return await rejectItem(
+      400,
+      "Return quantity must be greater than zero"
+    );
+  }
 
-        return res.status(400).json({
-          success: false,
-          message: "Return rate cannot be negative",
-        });
-      }
+  // Validate price
+  if (!Number.isFinite(price) || price < 0) {
+    return await rejectItem(
+      400,
+      "Return rate cannot be negative"
+    );
+  }
 
-      const amount = Math.round(qty * price * 100) / 100;
-      totalAmount += amount;
+  const productId = item.product_id || null;
 
- const productId = item.product_id || null;
+  let product = null;
 
-if (productId && !mongoose.isValidObjectId(productId)) {
-  throw new Error("Invalid product ID in return item");
-}
-
-preparedItems.push({
-  company_id: companyId,
-  product_id: productId,
-  description: String(
-    item.product_name ||
-      item.item_name ||
-      item.name ||
-      item.product ||
-      item.description ||
-      ""
-  ).trim(),
-  qty,
-  price,
-  amount,
-});
+  // Validate inventory product
+  if (productId) {
+    if (!mongoose.isValidObjectId(productId)) {
+      return await rejectItem(
+        400,
+        "Invalid product ID in return item"
+      );
     }
 
-    totalAmount = Math.round(totalAmount * 100) / 100;
+    product = await Product.findOne({
+      _id: productId,
+      company_id: companyId,
+    })
+      .session(session)
+      .lean();
+
+    if (!product) {
+      return await rejectItem(
+        404,
+        "Product not found in this company"
+      );
+    }
+  }
+
+  // Use the inventory product's base UOM.
+  // Calculator items continue without a product ID.
+  const unit = product
+    ? normalizeUOM(product.unit)
+    : normalizeUOM(item.unit);
+
+  // Validate measurement quantities
+  if (isMeasurementUnit(unit)) {
+    if (
+      product &&
+      item.unit &&
+      normalizeUOM(item.unit) !== unit
+    ) {
+      return await rejectItem(
+        400,
+        `Quantity must be submitted in ${unit} for ${product.product}`
+      );
+    }
+  }
+
+  // Match the return item model's quantity precision
+  if (qty < 0.000001 || roundQty(qty) !== qty) {
+    return await rejectItem(
+      400,
+      "Return quantity supports up to 6 decimal places"
+    );
+  }
+
+  const amount = roundMoney(qty * price);
+
+  totalAmount += amount;
+
+  preparedItems.push({
+    company_id: companyId,
+
+    product_id: product?._id || null,
+
+    description: String(
+      item.product_name ||
+        item.item_name ||
+        item.name ||
+        item.product ||
+        item.description ||
+        product?.product ||
+        ""
+    ).trim(),
+
+    qty,
+
+    unit,
+
+    price,
+
+    amount,
+  });
+}
+
+totalAmount = roundMoney(totalAmount);
 
     if (totalAmount <= 0) {
       await session.abortTransaction();
@@ -332,37 +417,34 @@ const returnNo = `RET-${String(counter.next_number).padStart(5, "0")}`;
       }))
     );
 
-    // Increase stock for returned Product POS items.
-    // Calculator items without a product_id are skipped.
-    for (const item of preparedItems) {
-      if (!item.product_id) {
-        console.log(
-          "RETURN STOCK SKIPPED: missing product_id",
-          item.description
-        );
-        continue;
-      }
+ // Increase stock for returned Product POS items.
+// Calculator items without a product_id are skipped.
 
+const returnedQtyByProduct = new Map();
 
-  const product = await Product.findOne({
-    _id: item.product_id,
-    company_id: companyId,
-  }).session(session);
+for (const item of preparedItems) {
+  if (!item.product_id) continue;
 
-  if (!product) {
-    throw new Error(
-      `Product ${item.product_id} not found in this company`
-    );
-  }
+  const productId = String(item.product_id);
 
+  returnedQtyByProduct.set(
+    productId,
+    roundQty(
+      (returnedQtyByProduct.get(productId) || 0) +
+        item.qty
+    )
+  );
+}
+
+for (const [productId, qty] of returnedQtyByProduct) {
   let stock = await StockManagement.findOne({
-    product_id: product._id,
+    product_id: productId,
     company_id: companyId,
   }).session(session);
 
   if (!stock) {
     stock = new StockManagement({
-      product_id: product._id,
+      product_id: productId,
       company_id: companyId,
       in: 0,
       out: 0,
@@ -371,9 +453,11 @@ const returnNo = `RET-${String(counter.next_number).padStart(5, "0")}`;
   }
 
   // Add returned quantity to stock received.
-  stock.in = Number(stock.in || 0) + item.qty;
+  stock.in = roundQty(
+    Number(stock.in || 0) + qty
+  );
 
-  // The StockManagement model recalculates total_stock on save.
+  // StockManagement recalculates total_stock.
   await stock.save({ session });
 }
 
@@ -586,7 +670,10 @@ export const getCustomerReturns = async (req, res) => {
         itemsByReturn.set(key, []);
       }
 
-      itemsByReturn.get(key).push(item);
+    itemsByReturn.get(key).push({
+  ...item,
+  unit: normalizeUOM(item.unit),
+});
     }
 
     const data = returns.map((item) => ({

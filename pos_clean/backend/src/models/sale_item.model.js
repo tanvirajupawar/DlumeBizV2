@@ -50,12 +50,15 @@ const saleItemSchema = new mongoose.Schema(
       trim: true,
     },
 
-    // Total quantity = bags × units_per_bag
-    qty: {
-      type: Number,
-      required: true,
-      min: 0,
-    },
+  // Total quantity in the product's base UOM
+// Bags mode: bags × units_per_bag
+// Measurement mode: decimal quantity (KG, L, M, etc.)
+// Direct mode: number of pieces, packets, boxes, etc.
+qty: {
+  type: Number,
+  required: true,
+  min: 0,
+},
 
     // Number of bags entered in the POS
     bags: {
@@ -105,12 +108,13 @@ const saleItemSchema = new mongoose.Schema(
       min: 0,
     },
 
-    // Useful later for GST/product billing
-    unit: {
-      type: String,
-      default: "",
-      trim: true,
-    },
+  // Snapshot of the product's base UOM at the time of sale
+unit: {
+  type: String,
+  default: "PCS",
+  trim: true,
+  uppercase: true,
+},
 
     hsn: {
       type: String,

@@ -16,6 +16,10 @@ import {
 
 import { Image } from 'expo-image';
 import { Feather } from '@expo/vector-icons';
+import {
+  getProductUOM,
+  isMeasurementUnit,
+} from "../utils/quantityUtils";
 
 import {
   COLORS as colors,
@@ -36,6 +40,11 @@ const ProductCard = memo(function ProductCard({
   priceMode,
 }) {
   const name = product.product || product.name || 'Unnamed';
+
+  const baseUOM = getProductUOM(product);
+
+const isMeasuredProduct =
+  isMeasurementUnit(baseUOM);
 
   const type =
     product.type ||
@@ -89,10 +98,7 @@ const price = Number(
       ]}
       activeOpacity={1}
       onPress={() => onPress?.(product)}
-      onLongPress={() => {
-        console.log("🔥 ORDERPANE PRODUCT LONG PRESS:", product.product);
-        onLongPress?.(product);
-      }}
+    onLongPress={() => onLongPress?.(product)}
       delayLongPress={400}
     >
       <View
@@ -143,11 +149,17 @@ const price = Number(
         </Text>
       </View>
 
-      <View style={styles.priceWrap}>
-        <Text style={styles.priceText}>
-          ₹{price.toLocaleString('en-IN')}
-        </Text>
-      </View>
+     <View style={styles.priceWrap}>
+  <Text
+    style={styles.priceText}
+    numberOfLines={1}
+    adjustsFontSizeToFit
+    minimumFontScale={0.75}
+  >
+    ₹{price.toLocaleString("en-IN")}
+    {isMeasuredProduct ? ` / ${baseUOM}` : ""}
+  </Text>
+</View>
     </TouchableOpacity>
   );
 });

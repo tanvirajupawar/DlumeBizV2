@@ -6,6 +6,12 @@ import { COLORS, SPACING, RADIUS } from "./Colors";
 import CartFooter from "./CartFooter";
 import Loader from "./Loader";
 import { getLineDiscount, getLineNet } from "../utils/itemDiscount";
+import {
+  QUANTITY_MODE,
+  getQuantityMode,
+  getProductUOM,
+  convertQuantity,
+} from "../utils/quantityUtils";
 
 const formatPrice = (n) =>
   `₹${Number(n).toLocaleString("en-IN", {
@@ -17,6 +23,34 @@ const formatCalculatorPrice = (n) =>
   `₹${Number(n).toLocaleString("en-IN", {
     maximumFractionDigits: 2,
   })}`;
+
+
+  const formatQty = (value) =>
+  Number(Number(value).toFixed(6)).toString();
+
+const formatMeasurementQty = (qty, unit) => {
+  const quantity = Number(qty) || 0;
+
+  const smallerUnits = {
+    KG: "G",
+    L: "ML",
+    M: "CM",
+  };
+
+  const smallerUnit = smallerUnits[unit];
+
+  if (quantity > 0 && quantity < 1 && smallerUnit) {
+    const converted = convertQuantity(
+      quantity,
+      unit,
+      smallerUnit
+    );
+
+    return `${formatQty(converted)} ${smallerUnit}`;
+  }
+
+  return `${formatQty(quantity)} ${unit}`;
+};
 
 /* -------------------------- Customer bar -------------------------- */
 
@@ -81,20 +115,46 @@ function CartEmpty() {
 }
 
 
-function CartRow({ item, onPress, onLongPress, showDiscount }) {
-  const lineDiscount = showDiscount ? getLineDiscount(item) : 0;
-  const isCalculatorItem = item.isCalculatorItem === true;
+function CartRow({
+  item,
+  onPress,
+  onLongPress,
+  showDiscount,
+  showBU = true,
+}) {
+  const lineDiscount = showDiscount
+    ? getLineDiscount(item)
+    : 0;
 
-    const hasBreakdown =
-    !isCalculatorItem && item.bags != null && Number(item.units_per_bag) > 0;
-console.log("CART ITEM CHECK:", {
-  name: item.product || item.name,
-  id: item._id || item.id,
-  bags: item.bags,
-  units: item.units_per_bag,
-  isCalculatorItem: item.isCalculatorItem,
-  hasBreakdown,
-});
+  const isCalculatorItem =
+    item.isCalculatorItem === true;
+
+  const baseUOM = getProductUOM(item);
+
+  const quantityMode = getQuantityMode(
+    item,
+    showBU
+  );
+
+  const isMeasurementMode =
+    !isCalculatorItem &&
+    quantityMode === QUANTITY_MODE.MEASUREMENT;
+
+  const isDirectMode =
+    !isCalculatorItem &&
+    quantityMode === QUANTITY_MODE.DIRECT;
+
+  const hasBreakdown =
+    !isCalculatorItem &&
+    quantityMode === QUANTITY_MODE.BAGS_UNITS &&
+    item.bags != null &&
+    Number(item.units_per_bag) > 0;
+
+  const quantityLabel = isMeasurementMode
+    ? formatMeasurementQty(item.qty, baseUOM)
+    : isDirectMode
+      ? `${formatQty(item.qty)} ${baseUOM}`
+      : formatQty(item.qty);
 
   return (
     <Pressable
@@ -116,9 +176,11 @@ console.log("CART ITEM CHECK:", {
         ) : (
           <Text numberOfLines={1} style={styles.rowName}>
             {item.name}
-            {!hasBreakdown ? (
-              <Text style={styles.rowQty}> x {item.qty}</Text>
-            ) : null}
+         {!hasBreakdown ? (
+  <Text style={styles.rowQty}>
+    {" x "}{quantityLabel}
+  </Text>
+) : null}
           </Text>
         )}
 
@@ -130,11 +192,12 @@ console.log("CART ITEM CHECK:", {
         ) : null}
 
         {/* RATE - NORMAL ITEMS ONLY */}
-        {!isCalculatorItem ? (
-          <Text style={styles.rowRate}>
-            RATE: {formatPrice(item.price)}
-          </Text>
-        ) : null}
+    {!isCalculatorItem ? (
+  <Text style={styles.rowRate}>
+    RATE: {formatPrice(item.price)}
+    {isMeasurementMode ? ` / ${baseUOM}` : ""}
+  </Text>
+) : null}
 
         {/* DESCRIPTION - ALL ITEMS */}
         {item.description ? (
@@ -214,16 +277,79 @@ checkoutDisabled = false,
   checkoutLabel = "Checkout",
    isReturnMode = false, 
    showDiscount = false,
+   showBU = true,
   checkoutLoading = false,
   party = "Customer",      // add this
   onCheckout,
 }) {
 
-  const totalQty = cartItems.reduce((a, b) => a + b.qty, 0);
+const totalQty = Number(
+  cartItems
+    .reduce((sum, item) => sum + (Number(item.qty) || 0), 0)
+    .toFixed(6)
+);
+
+const quantitySummary = (() => {
+  const productItems = cartItems.filter(
+    (item) => !item.isCalculatorItem
+  );
+
+  if (!productItems.length) return null;
+
+  const hasMeasurement = productItems.some(
+    (item) =>
+      getQuantityMode(item, showBU) ===
+      QUANTITY_MODE.MEASUREMENT
+  );
+
+  const distinctUnits = new Set(
+    productItems.map((item) => getProductUOM(item))
+  );
+
+  // Preserve existing footwear and same-unit retail flow
+  if (!hasMeasurement && (showBU || distinctUnits.size <= 1)) {
+    return null;
+  }
+
+  const totals = {};
+
+  const baseUnits = {
+    G: "KG",
+    ML: "L",
+    CM: "M",
+  };
+
+  productItems.forEach((item) => {
+    const unit = getProductUOM(item);
+    const qty = Number(item.qty) || 0;
+
+    const summaryUnit = baseUnits[unit] || unit;
+
+    const summaryQty =
+      unit === summaryUnit
+        ? qty
+        : convertQuantity(qty, unit, summaryUnit);
+
+    totals[summaryUnit] =
+      (totals[summaryUnit] || 0) + summaryQty;
+  });
+
+  return Object.entries(totals)
+    .map(([unit, qty]) =>
+      formatMeasurementQty(
+        Number(qty.toFixed(6)),
+        unit
+      )
+    )
+    .join(" · ");
+})();
+
  const subtotal = cartItems.reduce(
   (a, b) => a + (showDiscount ? getLineNet(b) : b.price * b.qty),
   0
 );
+
+
   const roundOff = grandTotal - subtotal;
   const isEmpty = cartItems.length === 0;
 
@@ -304,22 +430,25 @@ const itemLabel = item.isCalculatorItem
             contentContainerStyle={{ paddingVertical: SPACING.md }}
             showsVerticalScrollIndicator={false}
           >
-         {cartItems.map((it) => (
-<CartRow
-  key={String(it._id || it.id)}
-  item={it}
-  showDiscount={showDiscount}
-  onPress={handleRowPress}
-  onLongPress={handleRowLongPress}
-/>
+  
+{cartItems.map((it) => (
+  <CartRow
+    key={String(it._id || it.id)}
+    item={it}
+    showDiscount={showDiscount}
+    showBU={showBU}
+    onPress={handleRowPress}
+    onLongPress={handleRowLongPress}
+  />
 ))}
           </ScrollView>
         )}
       </View>
 
-  <CartFooter
+<CartFooter
   itemCount={cartItems.length}
   totalQty={totalQty}
+  quantitySummary={quantitySummary}
   subtotal={subtotal}
   roundOff={roundOff}
   total={grandTotal}
